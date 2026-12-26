@@ -1,0 +1,18 @@
+# Dependencies
+node_modules/
+
+# Build output
+brush/target/
+brush/*.node
+brush/*.so
+brush/*.dylib
+brush/*.dll
+
+# Testing
+coverage/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo

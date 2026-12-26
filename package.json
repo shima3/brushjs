@@ -1,0 +1,45 @@
+{
+  "name": "brushjs",
+  "version": "0.0.1",
+  "description": "Node.js REPL with a brush (bash) mode",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shima3/brushjs.git"
+  },
+  "homepage": "https://github.com/shima3/brushjs#readme",
+  "bugs": {
+    "url": "https://github.com/shima3/brushjs/issues"
+  },
+  "type": "module",
+  "bin": {
+    "brushjs": "bin/brushjs.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "brush/",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.15"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build-brush": "node helper/cargo.js brush",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "license": "MIT",
+  "dependencies": {
+    "acorn": "^8.19.0"
+  },
+  "optionalDependencies": {
+    "@shima3/shljs-brush": "^0.1.0"
+  },
+  "devDependencies": {
+    "vscode-oniguruma": "2.0.1",
+    "vscode-textmate": "9.4.0"
+  }
+}
