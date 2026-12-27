@@ -14,10 +14,11 @@ const require = createRequire(import.meta.url);
 const __dirname = join(fileURLToPath(import.meta.url), "..");
 const PROMPTS = { js: "> ", sh: "$ ", brush: "brush$ " };
 
-// The rc file: $XDG_CONFIG_HOME/brushjs/rc.shljs or ~/.config/brushjs/rc.shljs.
+// The user's rc file: $XDG_CONFIG_HOME/brushjs/rc.brushjs or
+// ~/.config/brushjs/rc.brushjs.
 export function rcPath() {
   const xdg = process.env.XDG_CONFIG_HOME;
-  return join(xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".config"), "brushjs", "rc.shljs");
+  return join(xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".config"), "brushjs", "rc.brushjs");
 }
 
 // The history: $XDG_STATE_HOME/brushjs/history.
@@ -84,19 +85,48 @@ function brushCarry(r, brush) {
   }
 }
 
-export function greet() {
-  if (!process.stdin.isTTY || !process.stdout.isTTY) return;
-  process.stdout.write("Welcome to brushjs.\n$ switches between JavaScript and brush mode.\nIt is in JavaScript mode now.\n");
+// The version in package.json.
+export function version() {
+  try {
+    return JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf8")).version;
+  } catch {
+    return "?";
+  }
 }
 
-export async function startRepl({ rc = true, brush = null, noVersion = false } = {}) {
-  const hasBrush = Boolean(brush);
+// Runs the user's rc file, or the standard one (lib/rc.brushjs) without it.
+function runRc() {
+  let path = rcPath();
+  let text = readRc(path);
+  if (text === null) {
+    path = join(__dirname, "..", "lib", "rc.brushjs");
+    text = readRc(path);
+  }
+  if (text === null) return;
+  // The REPL gives require too, but only after the rc file has run.
+  globalThis.require ??= createRequire(join(process.cwd(), "rc.brushjs"));
+  try {
+    const { Script } = require("node:vm");
+    new Script(text, { filename: path }).runInThisContext();
+  } catch (e) {
+    process.stderr.write(`brushjs: ${path}: ${e?.message ?? e}\n`);
+  }
+}
 
-  greet();
+export async function startRepl({ rc = true, brush = null } = {}) {
+  const hasBrush = Boolean(brush);
 
   let currentMode = hasBrush ? "brush" : "js";
   let exiting = false;
   let currentBrush = brush;
+
+  globalThis.brushjs = {
+    version: version(),
+    get mode() { return currentMode; },
+  };
+
+  // Before the REPL starts, as that shows the first prompt.
+  if (rc) runRc();
 
   // Use Node.js's built-in REPL with custom eval that delegates to line handler.
   const repl = nodeStartRepl({
@@ -177,21 +207,6 @@ export async function startRepl({ rc = true, brush = null, noVersion = false } =
       repl.setupHistory(historyPath(), () => {});
     }
   } catch {}
-
-  // Run rc file.
-  if (rc) {
-    const path = rcPath();
-    const text = readRc(path);
-    if (text) {
-      try {
-        const { Script } = require("node:vm");
-        const script = new Script(text, { filename: "rc.shljs" });
-        script.runInThisContext();
-      } catch (e) {
-        process.stderr.write(`brushjs: rc: ${e.message}\n`);
-      }
-    }
-  }
 
   repl.displayPrompt();
 }
