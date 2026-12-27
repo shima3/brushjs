@@ -53,3 +53,31 @@ export function loadBrush() {
   e.code = "MODULE_NOT_FOUND";
   throw e;
 }
+
+// A value of the addon ({ kind, value, keys, values }) as JavaScript has it.
+function fromShell(v) {
+  if (v == null) return undefined;
+  if (v.kind === "string") return v.value;
+  const to = v.kind === "indexed" ? [] : {};
+  v.keys.forEach((k, i) => { to[k] = v.values[i]; });
+  return to;
+}
+
+function toShell(name, value) {
+  if (["string", "number", "bigint", "boolean"].includes(typeof value)) return { kind: "string", value: String(value) };
+  if (value === null || typeof value !== "object") throw new TypeError(`brush.set: ${name}: ${value} is not a string, an array or an object`);
+  return { kind: Array.isArray(value) ? "indexed" : "assoc", keys: Object.keys(value), values: Object.values(value).map(String) };
+}
+
+// The brush global: the variables of the shell as strings, arrays (indexed)
+// and objects (associative arrays).
+export function brushGlobal(addon) {
+  return {
+    get: (name) => fromShell(addon.get(name)),
+    set: (name, value) => addon.set(name, toShell(name, value)),
+    unset: (name) => addon.unset(name),
+    names: () => addon.names(),
+    cwd: () => addon.cwd(),
+    interrupt: () => addon.interrupt(),
+  };
+}

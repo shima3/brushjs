@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { start as nodeStartRepl } from "node:repl";
-import { loadBrush } from "./brush.js";
+import { brushGlobal } from "./brush.js";
 
 const require = createRequire(import.meta.url);
 const __dirname = join(fileURLToPath(import.meta.url), "..");
@@ -50,39 +50,50 @@ function readRc(path) {
   }
 }
 
-// The PWD state of the brush shell.
-let brushPwd = null;
-
-function brushOver(env) {
-  if (!brushPwd || brushPwd.cwd !== process.cwd()) return env;
-  const isWin = process.platform === "win32";
-  const k = (n) => isWin ? n.toUpperCase() : n;
-  return env
-    .filter(([n]) => !Object.hasOwn(brushPwd.vars, k(n)))
-    .concat(Object.entries(brushPwd.vars).filter(([, v]) => v !== undefined));
+// The working directory, or null when it was removed.
+function processCwd() {
+  try {
+    return process.cwd();
+  } catch {
+    return null;
+  }
 }
 
-function brushCarry(r, brush) {
-  if (!r.error && !r.interrupted) {
-    const vars = {};
-    for (const n of ["PWD", "OLDPWD"]) {
-      const v = brush.get(n);
-      if (v) vars[n] = v.value;
+// Where the last brush line left the shell: its directory by the name that
+// cd used (a symbolic link stays one), the same one as process.cwd() gives
+// it, and PWD and OLDPWD. When process.cwd() is another one, JavaScript has
+// changed it since, and the shell goes there.
+let shellDir = { cwd: processCwd(), dir: processCwd(), vars: {} };
+
+// The working directory and the environment for the next brush line.
+function brushPlace() {
+  const cwd = processCwd();
+  const env = { ...process.env };
+  if (cwd === shellDir.cwd) return { cwd: shellDir.dir ?? homedir(), env: { ...env, ...shellDir.vars } };
+  delete env.PWD;
+  return { cwd, env };
+}
+
+// Takes the directory that cd in a brush line went to into the process.
+function carryCwd(brush) {
+  const dir = brush.cwd();
+  if (dir !== shellDir.dir || processCwd() !== shellDir.cwd) {
+    try {
+      process.chdir(dir);
+    } catch (e) {
+      // The directory may have been removed; the shell stays in it.
+      if (e.code !== "ENOENT") process.stderr.write(`brushjs: cd ${dir}: ${e.message}\n`);
     }
-    const pwd = brush.cwd();
-    if (typeof pwd === "string" && pwd !== "" && pwd !== process.cwd()) {
-      try {
-        process.chdir(pwd);
-        if (process.platform !== "win32") {
-          process.env.OLDPWD = pwd;
-          process.env.PWD = pwd;
-        }
-      } catch (e) {
-        process.stderr.write(`brushjs: brushroom: cd ${pwd}: ${e.message}\n`);
-      }
-    }
-    brushPwd = { cwd: process.cwd(), vars };
   }
+  const vars = {};
+  for (const name of ["PWD", "OLDPWD"]) {
+    const value = brush.get(name)?.value;
+    if (value == null) continue;
+    vars[name] = value;
+    // On Windows, PWD of the shell may not be a path for other programs.
+    if (process.platform !== "win32") process.env[name] = value;
+  }
+  shellDir = { cwd: processCwd(), dir, vars };
 }
 
 // The version in package.json.
@@ -124,6 +135,7 @@ export async function startRepl({ rc = true, brush = null } = {}) {
     version: version(),
     get mode() { return currentMode; },
   };
+  if (hasBrush) globalThis.brush = brushGlobal(brush);
 
   // Before the REPL starts, as that shows the first prompt.
   if (rc) runRc();
@@ -140,13 +152,22 @@ export async function startRepl({ rc = true, brush = null } = {}) {
     },
   });
 
-  // Handle line input manually: process, wait for brush, then display prompt.
-  repl.on("line", async (line) => {
-    if (exiting) return;
+  const displayPrompt = () => {
+    if (!exiting) repl.displayPrompt();
+  };
 
+  // One line at a time, as pasted or piped lines come at once: each starts
+  // in the directory and the mode that the one before it left.
+  let queue = Promise.resolve();
+  repl.on("line", (line) => {
+    queue = queue.then(() => runLine(line));
+  });
+
+  // Handle line input manually: process, wait for brush, then display prompt.
+  async function runLine(line) {
     const trimmed = line.trim();
     if (trimmed === "") {
-      repl.displayPrompt();
+      displayPrompt();
       return;
     }
 
@@ -158,7 +179,7 @@ export async function startRepl({ rc = true, brush = null } = {}) {
         currentMode = currentMode === "sh" ? "js" : "sh";
       }
       repl.setPrompt(PROMPTS[currentMode]);
-      repl.displayPrompt();
+      displayPrompt();
       return;
     }
 
@@ -169,7 +190,7 @@ export async function startRepl({ rc = true, brush = null } = {}) {
       } catch (e) {
         process.stderr.write(`brushjs: brushroom: ${e.message}\n`);
       }
-      repl.displayPrompt();
+      displayPrompt();
       return;
     }
 
@@ -181,16 +202,17 @@ export async function startRepl({ rc = true, brush = null } = {}) {
       if (result !== undefined) {
         console.log(result);
       }
-      repl.displayPrompt();
+      displayPrompt();
     } catch (error) {
       process.stderr.write(`${error.message}\n`);
-      repl.displayPrompt();
+      displayPrompt();
     }
-  });
+  }
 
   repl.on("exit", () => {
     exiting = true;
-    process.exit(0);
+    // The lines before the end of a piped input still run.
+    queue.finally(() => process.exit(0));
   });
 
   // SIGINT handler.
@@ -213,18 +235,20 @@ export async function startRepl({ rc = true, brush = null } = {}) {
 
 async function runBrushLine(line, brush) {
   try {
+    const { cwd, env } = brushPlace();
     // brush.start(text, cwd, env, extraEnv, ioFlags) returns { done, fds, names, run }
     // done is a promise that resolves to status code (0=success, -1=interrupted, or error string)
     const r = await brush.start(
       line,
-      process.cwd(),
-      Object.entries(process.env),
+      cwd,
+      Object.entries(env),
       [],  // extra env (NAME=value pairs for this command only)
       [false, false, false]  // io: [stdin, stdout, stderr] - all inherit
     );
 
     // Wait for the command to complete.
     const status = await r.done;
+    carryCwd(brush);
 
     if (typeof status === "string") {
       // Error occurred.
