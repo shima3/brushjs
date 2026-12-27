@@ -48,7 +48,7 @@ Hello from bash!
 
 The REPL has two modes, switched with `$`:
 
-- **Brush mode** (prompt `brush$ `): Lines are sent to the brush shell. `pwd`, `ls`, `cd`, `echo`, etc. work as expected. Shell state (variables, working directory, functions) persists between lines. `export` and `unset` also change `process.env`. `exit [status]` ends brushjs. (With version 0.1.0 of the addon, an `export` ends with its line and `exit` does nothing; build the addon from source for both.)
+- **Brush mode** (prompt `brush$ `): Lines are sent to the brush shell. `pwd`, `ls`, `cd`, `echo`, etc. work as expected. Shell state (variables, working directory, functions) persists between lines. `export` and `unset` also change `process.env`. `exit [status]` ends brushjs. (With version 0.1.0 of the addon, an `export` ends with its line and `exit` does nothing; build the addon from source for both.) Ctrl-C stops the command that runs. A loop of only shell built-ins, such as `while :; do :; done`, cannot be stopped; a second Ctrl-C then ends brushjs.
 
 - **JavaScript mode** (prompt `> `): Lines are evaluated as JavaScript. All Node.js globals are available. Top-level declarations (`const`, `let`, `function`, `import`) persist between lines.
 
