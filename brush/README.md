@@ -18,13 +18,13 @@ npm installs the addon for the machine from one of these packages: `@shima3/shlj
 
 The licenses of brush and of the crates in the addon are in THIRD-PARTY.md.
 
-## Making the packages (for the developers of ShlJS)
+## Making the packages (for the developers)
 
-The source is `brush/` in the repository of ShlJS (docs/PLAN-ja.md 5.54, stage 4).
+From 0.1.1, the packages are made from `brush/` in the repository of [brushjs](https://github.com/shima3/brushjs). `brush/` in the repository of ShlJS has the source of 0.1.0: a release from there would lose `exported`, `exited` and `stdinBlocking`, which brushjs needs, unless they are taken over first.
 
 1. Give one version to `brush/package.json` (`version` and the four `optionalDependencies`) and to `brush/Cargo.toml`. `brush/pack.js` stops when they differ.
 2. When `brush/Cargo.lock` changes, write `brush/THIRD-PARTY.md` again with `node brush/third-party.js` (cargo).
-3. Run the workflow `brush-release` (Actions, Run workflow, on `main`). It builds the addon on the four OSes, makes the five packages with `brush/pack.js` and `npm pack`, installs them with ShlJS on each OS and runs a `brushroom` there. The artifact `brush-packages` has the five `.tgz` files.
+3. Run the workflow `brush-release` (Actions, Run workflow, on `main`). It builds the addon on the four OSes, makes the five packages with `brush/pack.js` and `npm pack`, installs them with brushjs on each OS and runs brushjs there. The artifact `brush-packages` has the five `.tgz` files.
 4. The user publishes them, from the folder of the downloaded artifact: first the four packages of the OSes, then `@shima3/shljs-brush`.
 
    ```bash
@@ -32,5 +32,5 @@ The source is `brush/` in the repository of ShlJS (docs/PLAN-ja.md 5.54, stage 4
    ```
 
    ```bash
-   npm publish shima3-shljs-brush-0.1.0.tgz
+   npm publish shima3-shljs-brush-0.1.1.tgz
    ```
