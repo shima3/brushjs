@@ -22,15 +22,19 @@ after(() => rmSync(root, { recursive: true, force: true }));
 mkdirSync(join(root, "real", "sub"), { recursive: true });
 symlinkSync(join(root, "real", "sub"), join(root, "link"));
 
-// The lines that start with "=" of the output, without it.
-function run(...lines) {
-  const r = spawnSync(process.execPath, [bin], {
+function start(...lines) {
+  return spawnSync(process.execPath, [bin], {
     cwd: root,
     input: lines.join("\n") + "\n",
     encoding: "utf8",
     timeout: 20000,
     env: { ...process.env, PWD: root, XDG_CONFIG_HOME: join(root, "config"), XDG_STATE_HOME: join(root, "state") },
   });
+}
+
+// The lines that start with "=" of the output, without it.
+function run(...lines) {
+  const r = start(...lines);
   assert.equal(r.status, 0, r.stderr);
   return [...r.stdout.matchAll(/=(.*)/g)].map((m) => m[1]);
 }
@@ -62,4 +66,34 @@ test("the brush global reads and writes variables", { skip }, () => {
       "$", 'echo "=$y ${b[1]} ${n[k]} ${x-unset}"'),
     ['["hello",["1","b c"],{"k":"v"},null]', "world q r 5 unset"],
   );
+});
+
+test("export and unset stay, also in process.env", { skip }, () => {
+  assert.deepEqual(
+    run("export FOO='a b'", 'echo "=$FOO"', "/usr/bin/env | grep ^FOO=", "$", '"=" + process.env.FOO', 'process.env.FOO = "js"', "$",
+      'echo "=$FOO"', "unset FOO", 'echo "=${FOO-unset}"', "$", '"=" + ("FOO" in process.env) + Boolean(process.env.PATH)'),
+    ["a b", "a b", "a b", "js", "unset", "falsetrue"],
+  );
+});
+
+test("the status of a line stays in $?", { skip }, () => {
+  assert.deepEqual(run("(exit 3)", 'echo "=$?"', "set -x", "false", "set +x", 'echo "=$?"'), ["3", "0"]);
+});
+
+test("exit ends brushjs with its status", { skip }, () => {
+  const r = start("echo =a", "exit 5", "echo =b");
+  assert.equal(r.status, 5, r.stderr);
+  assert.match(r.stdout, /=a/);
+  assert.doesNotMatch(r.stdout, /=b/);
+  assert.equal(start("(exit 7)", "exit").status, 7);
+});
+
+test("a line that is not complete does not run the list of exports", { skip }, () => {
+  const r = start("cat <<E", "echo 'a", "echo b\\", "echo =ok # c");
+  assert.doesNotMatch(r.stdout + r.stderr, /__brushjs/);
+  assert.match(r.stdout, /=ok/);
+});
+
+test("an error or exit in a subshell does not end brushjs", { skip }, () => {
+  assert.deepEqual(run("if; then", ")", "(exit 4)", "x=$(exit 5)", "echo ${none?no}", 'echo "=ok"'), ["ok"]);
 });

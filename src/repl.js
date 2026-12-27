@@ -96,6 +96,54 @@ function carryCwd(brush) {
   shellDir = { cwd: processCwd(), dir, vars };
 }
 
+// The addon has no call for the names of the exported variables, and unsets
+// those that are not in the environment it gets before each text. So the
+// shell lists them at the end of the text of the line itself, in a variable
+// that is read and unset after it; $? stays that of the line.
+const EXPORTS = "__brushjs_exports";
+const LIST_EXPORTS = `{ ${EXPORTS}=$?; ${EXPORTS}="$${EXPORTS} $(builtin compgen -e)"; (exit "\${${EXPORTS}%% *}"); } 2>/dev/null`;
+
+// The text of a line with the list. One that goes on (an open quote or
+// here-document, a last \) would take the list as its own: it stays as is.
+function withExports(brush, line) {
+  return line.endsWith("\\") || brush.incomplete(line) ? line : `${line}\n${LIST_EXPORTS}`;
+}
+
+// Takes what export and unset in a brush line did into process.env, which
+// is the environment of the next line. env is what the line had.
+function carryExports(brush, env) {
+  const list = brush.get(EXPORTS)?.value;
+  if (list === undefined) return; // stopped before its end
+  brush.unset(EXPORTS);
+  const names = list.split(/\s+/).slice(1).filter(Boolean);
+  if (!names.length) return;
+  const key = (n) => process.platform === "win32" ? n.toUpperCase() : n;
+  // carryCwd has PWD and OLDPWD; _ is the last argument.
+  const other = (n) => !["PWD", "OLDPWD", "_"].includes(key(n)) && /^[A-Za-z_]\w*$/.test(n);
+  for (const name of names.filter(other)) {
+    const v = brush.get(name);
+    if (v?.kind === "string" && v.value !== env[name]) process.env[name] = v.value;
+  }
+  const kept = new Set(names.map(key));
+  for (const name of Object.keys(env).filter(other)) {
+    if (!kept.has(key(name))) delete process.env[name];
+  }
+}
+
+// The status of a line has 256 added when it ended the shell: by exit, but
+// also by an error, as of the syntax, after which an interactive shell goes
+// on. This function, in the shell from the start, marks exit; one in a
+// subshell marks only the subshell.
+const EXIT = "__brushjs_exit";
+const DEFINE_EXIT = `exit() { ${EXIT}=$?; builtin exit "\${@:-$${EXIT}}"; }`;
+
+// Whether the line called exit. It takes the mark away.
+function exited(brush) {
+  if (brush.get(EXIT) == null) return false;
+  brush.unset(EXIT);
+  return true;
+}
+
 // The version in package.json.
 export function version() {
   try {
@@ -129,13 +177,17 @@ export async function startRepl({ rc = true, brush = null } = {}) {
 
   let currentMode = hasBrush ? "brush" : "js";
   let exiting = false;
+  let exitCode = null; // of exit in a brush line, after which no line runs
   let currentBrush = brush;
 
   globalThis.brushjs = {
     version: version(),
     get mode() { return currentMode; },
   };
-  if (hasBrush) globalThis.brush = brushGlobal(brush);
+  if (hasBrush) {
+    globalThis.brush = brushGlobal(brush);
+    await runBrushLine(DEFINE_EXIT, brush);
+  }
 
   // Before the REPL starts, as that shows the first prompt.
   if (rc) runRc();
@@ -165,6 +217,8 @@ export async function startRepl({ rc = true, brush = null } = {}) {
 
   // Handle line input manually: process, wait for brush, then display prompt.
   async function runLine(line) {
+    if (exitCode !== null) return;
+
     const trimmed = line.trim();
     if (trimmed === "") {
       displayPrompt();
@@ -186,9 +240,13 @@ export async function startRepl({ rc = true, brush = null } = {}) {
     if (currentMode === "brush" && hasBrush) {
       // Wait for brush command to complete before showing prompt.
       try {
-        await runBrushLine(line, currentBrush);
+        exitCode = await runBrushLine(line, currentBrush);
       } catch (e) {
         process.stderr.write(`brushjs: brushroom: ${e.message}\n`);
+      }
+      if (exitCode !== null) {
+        if (!exiting) repl.close();
+        return;
       }
       displayPrompt();
       return;
@@ -212,7 +270,7 @@ export async function startRepl({ rc = true, brush = null } = {}) {
   repl.on("exit", () => {
     exiting = true;
     // The lines before the end of a piped input still run.
-    queue.finally(() => process.exit(0));
+    queue.finally(() => process.exit(exitCode ?? 0));
   });
 
   // SIGINT handler.
@@ -233,13 +291,15 @@ export async function startRepl({ rc = true, brush = null } = {}) {
   repl.displayPrompt();
 }
 
+// Runs a line in the shell. Gives the status of exit when the line had it,
+// else null.
 async function runBrushLine(line, brush) {
   try {
     const { cwd, env } = brushPlace();
     // brush.start(text, cwd, env, extraEnv, ioFlags) returns { done, fds, names, run }
     // done is a promise that resolves to status code (0=success, -1=interrupted, or error string)
     const r = await brush.start(
-      line,
+      withExports(brush, line),
       cwd,
       Object.entries(env),
       [],  // extra env (NAME=value pairs for this command only)
@@ -248,7 +308,9 @@ async function runBrushLine(line, brush) {
 
     // Wait for the command to complete.
     const status = await r.done;
+    if (exited(brush) && status >= 256) return status - 256;
     carryCwd(brush);
+    carryExports(brush, env);
 
     if (typeof status === "string") {
       // Error occurred.
@@ -261,4 +323,5 @@ async function runBrushLine(line, brush) {
   } catch (e) {
     process.stderr.write(`brushjs: brushroom: ${e.message}\n`);
   }
+  return null;
 }
