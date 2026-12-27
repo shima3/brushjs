@@ -16,8 +16,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::task::Poll;
 
 use brush_builtins::{BuiltinSet, ShellBuilderExt};
+use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, Registration, UsageError};
+use brush_core::extensions::DefaultShellExtensions;
 use brush_core::variables::{ShellValue, ShellVariable};
-use brush_core::{Shell, SourceInfo};
+use brush_core::{CommandArg, ExecutionContext, ExecutionResult, Shell, SourceInfo};
 use napi::bindgen_prelude::*;
 use napi::JsDeferred;
 use napi_derive::napi;
@@ -90,6 +92,7 @@ enum Msg {
   Run(Job),
   Var(String, VarOp, VarReply),
   Names(std::sync::mpsc::Sender<Vec<String>>),
+  Exported(std::sync::mpsc::Sender<Vec<String>>),
 }
 
 // Set by SIGINT (Ctrl-C) or `interrupt` while a text runs.
@@ -99,6 +102,57 @@ static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 static RUNNING: Mutex<Option<Arc<Stop>>> = Mutex::new(None);
 
 static JOBS: OnceLock<Mutex<tokio::sync::mpsc::UnboundedSender<Msg>>> = OnceLock::new();
+
+// Whether the last text called exit, not in a subshell. The status alone
+// does not tell: brush ends a shell that is not interactive on an error too,
+// as of the syntax, and the status of both has 256 added.
+static EXITED: AtomicBool = AtomicBool::new(false);
+
+// The exit of brush, which Exit runs.
+static BRUSH_EXIT: OnceLock<Registration<DefaultShellExtensions>> = OnceLock::new();
+
+// The built-in exit: that of brush, but for setting EXITED.
+struct Exit(Vec<CommandArg>);
+
+impl ParseArgs for Exit {
+  fn content(name: &str, content_type: ContentType, options: &ContentOptions) -> std::result::Result<String, brush_core::Error> {
+    BRUSH_EXIT.get().map_or_else(|| Ok(String::new()), |e| e.content(name, content_type, options))
+  }
+
+  fn parse(invocation: Invocation<'_>) -> std::result::Result<Self, UsageError> {
+    let mut args = vec![CommandArg::from(invocation.name())];
+    args.extend(invocation.into_args());
+    Ok(Self(args))
+  }
+}
+
+impl Builtin<DefaultShellExtensions> for Exit {
+  type Error = brush_core::Error;
+
+  async fn execute(self, context: ExecutionContext<'_>) -> std::result::Result<ExecutionResult, Self::Error> {
+    let subshell = context.shell.is_subshell();
+    let Some(exit) = BRUSH_EXIT.get() else {
+      return Ok(ExecutionResult::success());
+    };
+    let result = exit.execute(context, self.0).await?;
+    if result.is_exit() && !subshell {
+      EXITED.store(true, Ordering::SeqCst);
+    }
+    Ok(result)
+  }
+}
+
+// Puts Exit in the place of the exit of brush.
+fn watch_exit(shell: &mut Shell) {
+  let Some(exit) = shell.builtins().get("exit").cloned() else {
+    return;
+  };
+  let special = exit.is_special();
+  if BRUSH_EXIT.set(exit).is_ok() {
+    let ours = Registration::of::<Exit>();
+    shell.builtins_mut().register("exit", if special { ours.special() } else { ours });
+  }
+}
 
 // The thread of the shell, started by the first call.
 fn jobs() -> &'static Mutex<tokio::sync::mpsc::UnboundedSender<Msg>> {
@@ -132,7 +186,7 @@ fn jobs() -> &'static Mutex<tokio::sync::mpsc::UnboundedSender<Msg>> {
                   Msg::Var(_, _, reply) => {
                     let _ = reply.send(Err(message.clone()));
                   }
-                  Msg::Names(reply) => {
+                  Msg::Names(reply) | Msg::Exported(reply) => {
                     let _ = reply.send(Vec::new());
                   }
                 }
@@ -140,6 +194,7 @@ fn jobs() -> &'static Mutex<tokio::sync::mpsc::UnboundedSender<Msg>> {
               return;
             }
           };
+          watch_exit(&mut shell);
           // The variables that brush exports of its own, not from the
           // environment of the process (HOME on Windows, SHLVL): they stay
           // (S9's review of shima3/shljs#251).
@@ -164,6 +219,9 @@ fn jobs() -> &'static Mutex<tokio::sync::mpsc::UnboundedSender<Msg>> {
               }
               Msg::Names(reply) => {
                 let _ = reply.send(shell_names(&shell));
+              }
+              Msg::Exported(reply) => {
+                let _ = reply.send(shell.env().iter_exported().map(|(k, _)| k.clone()).collect());
               }
             }
           }
@@ -294,9 +352,29 @@ fn shell_names(shell: &Shell) -> Vec<String> {
 /// shljs --brush (PLAN 5.54, 12). It waits for the text that runs.
 #[napi]
 pub fn names() -> Result<Vec<String>> {
+  list(Msg::Names)
+}
+
+/// The names of the exported variables of the shell, which export and unset
+/// in a text change. It waits for the text that runs.
+#[napi]
+pub fn exported() -> Result<Vec<String>> {
+  list(Msg::Exported)
+}
+
+/// Whether the last text called exit, not in a subshell: its status has 256
+/// added then, but also after an error that ends a shell which is not
+/// interactive.
+#[napi]
+pub fn exited() -> bool {
+  EXITED.load(Ordering::SeqCst)
+}
+
+// Asks the thread of the shell for a list of names.
+fn list(msg: fn(std::sync::mpsc::Sender<Vec<String>>) -> Msg) -> Result<Vec<String>> {
   let (reply, answer) = std::sync::mpsc::channel();
   let tx = jobs().lock().map_err(|_| Error::from_reason("the shell is gone"))?;
-  tx.send(Msg::Names(reply)).map_err(|_| Error::from_reason("the shell is gone"))?;
+  tx.send(msg(reply)).map_err(|_| Error::from_reason("the shell is gone"))?;
   drop(tx);
   answer.recv().map_err(|_| Error::from_reason("the shell is gone"))
 }
@@ -353,6 +431,7 @@ async fn run_job(
   connect: Vec<Waiting>,
   stop: Arc<Stop>,
 ) -> std::result::Result<i32, String> {
+  EXITED.store(false, Ordering::SeqCst);
   // Stopped before it began (its BrushRun): the pipes are closed.
   if stop.stopped.load(Ordering::SeqCst) {
     return Ok(-1);

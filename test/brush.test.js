@@ -11,7 +11,7 @@ import { loadBrush } from "../src/brush.js";
 const bin = fileURLToPath(new URL("../bin/brushjs.js", import.meta.url));
 let skip = false;
 try {
-  loadBrush();
+  if (!loadBrush().exited) skip = "the brush addon is of an older version";
 } catch {
   skip = "no brush addon";
 }
@@ -88,10 +88,20 @@ test("exit ends brushjs with its status", { skip }, () => {
   assert.equal(start("(exit 7)", "exit").status, 7);
 });
 
-test("a line that is not complete does not run the list of exports", { skip }, () => {
-  const r = start("cat <<E", "echo 'a", "echo b\\", "echo =ok # c");
-  assert.doesNotMatch(r.stdout + r.stderr, /__brushjs/);
-  assert.match(r.stdout, /=ok/);
+test("a line that is not complete does not end brushjs", { skip }, () => {
+  assert.deepEqual(run("cat <<E", "echo 'a", "echo b\\", "echo =ok # c"), ["ok"]);
+});
+
+test("exit ends brushjs also through a function, eval and builtin", { skip }, () => {
+  assert.equal(start("exit() { builtin exit 6; }", "exit").status, 6);
+  assert.equal(start("eval 'exit 8'").status, 8);
+  assert.equal(start("echo a | exit 5", "$", "$", "true", "exit").status, 0);
+});
+
+test("the shell runs only what was typed", { skip }, () => {
+  const r = start("set -x", "echo hi", "set +x");
+  assert.deepEqual(r.stderr.match(/^\++ .*/gm), ["+ echo hi", "+ set +x"]);
+  assert.deepEqual(run("compgen -v __brushjs | sed s/^/=/", "declare -F | sed s/^/=/"), []);
 });
 
 test("an error or exit in a subshell does not end brushjs", { skip }, () => {

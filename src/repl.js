@@ -96,27 +96,12 @@ function carryCwd(brush) {
   shellDir = { cwd: processCwd(), dir, vars };
 }
 
-// The addon has no call for the names of the exported variables, and unsets
-// those that are not in the environment it gets before each text. So the
-// shell lists them at the end of the text of the line itself, in a variable
-// that is read and unset after it; $? stays that of the line.
-const EXPORTS = "__brushjs_exports";
-const LIST_EXPORTS = `{ ${EXPORTS}=$?; ${EXPORTS}="$${EXPORTS} $(builtin compgen -e)"; (exit "\${${EXPORTS}%% *}"); } 2>/dev/null`;
-
-// The text of a line with the list. One that goes on (an open quote or
-// here-document, a last \) would take the list as its own: it stays as is.
-function withExports(brush, line) {
-  return line.endsWith("\\") || brush.incomplete(line) ? line : `${line}\n${LIST_EXPORTS}`;
-}
-
 // Takes what export and unset in a brush line did into process.env, which
-// is the environment of the next line. env is what the line had.
+// is the environment of the next line. env is what the line had. The addon
+// 0.1.0 does not tell the names: there, an export ends with its line.
 function carryExports(brush, env) {
-  const list = brush.get(EXPORTS)?.value;
-  if (list === undefined) return; // stopped before its end
-  brush.unset(EXPORTS);
-  const names = list.split(/\s+/).slice(1).filter(Boolean);
-  if (!names.length) return;
+  const names = brush.exported?.();
+  if (!names?.length) return;
   const key = (n) => process.platform === "win32" ? n.toUpperCase() : n;
   // carryCwd has PWD and OLDPWD; _ is the last argument.
   const other = (n) => !["PWD", "OLDPWD", "_"].includes(key(n)) && /^[A-Za-z_]\w*$/.test(n);
@@ -128,20 +113,6 @@ function carryExports(brush, env) {
   for (const name of Object.keys(env).filter(other)) {
     if (!kept.has(key(name))) delete process.env[name];
   }
-}
-
-// The status of a line has 256 added when it ended the shell: by exit, but
-// also by an error, as of the syntax, after which an interactive shell goes
-// on. This function, in the shell from the start, marks exit; one in a
-// subshell marks only the subshell.
-const EXIT = "__brushjs_exit";
-const DEFINE_EXIT = `exit() { ${EXIT}=$?; builtin exit "\${@:-$${EXIT}}"; }`;
-
-// Whether the line called exit. It takes the mark away.
-function exited(brush) {
-  if (brush.get(EXIT) == null) return false;
-  brush.unset(EXIT);
-  return true;
 }
 
 // The version in package.json.
@@ -184,10 +155,7 @@ export async function startRepl({ rc = true, brush = null } = {}) {
     version: version(),
     get mode() { return currentMode; },
   };
-  if (hasBrush) {
-    globalThis.brush = brushGlobal(brush);
-    await runBrushLine(DEFINE_EXIT, brush);
-  }
+  if (hasBrush) globalThis.brush = brushGlobal(brush);
 
   // Before the REPL starts, as that shows the first prompt.
   if (rc) runRc();
@@ -299,7 +267,7 @@ async function runBrushLine(line, brush) {
     // brush.start(text, cwd, env, extraEnv, ioFlags) returns { done, fds, names, run }
     // done is a promise that resolves to status code (0=success, -1=interrupted, or error string)
     const r = await brush.start(
-      withExports(brush, line),
+      line,
       cwd,
       Object.entries(env),
       [],  // extra env (NAME=value pairs for this command only)
@@ -308,7 +276,10 @@ async function runBrushLine(line, brush) {
 
     // Wait for the command to complete.
     const status = await r.done;
-    if (exited(brush) && status >= 256) return status - 256;
+    // 256 is added to the status of exit, but also to that of an error, as
+    // of the syntax, after which the REPL goes on. The addon 0.1.0 does not
+    // tell them apart: there, exit does not end brushjs.
+    if (status >= 256 && brush.exited?.()) return status - 256;
     carryCwd(brush);
     carryExports(brush, env);
 
