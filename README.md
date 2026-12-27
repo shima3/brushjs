@@ -48,7 +48,7 @@ Hello from bash!
 
 The REPL has two modes, switched with `$`:
 
-- **Brush mode** (prompt `brush$ `): Lines are sent to the brush shell. `pwd`, `ls`, `cd`, `echo`, etc. work as expected. Shell state (variables, working directory, functions) persists between lines.
+- **Brush mode** (prompt `brush$ `): Lines are sent to the brush shell. `pwd`, `ls`, `cd`, `echo`, etc. work as expected. Shell state (variables, working directory, functions) persists between lines. `export` and `unset` also change `process.env`. `exit [status]` ends brushjs. (With version 0.1.0 of the addon, an `export` ends with its line and `exit` does nothing; build the addon from source for both.)
 
 - **JavaScript mode** (prompt `> `): Lines are evaluated as JavaScript. All Node.js globals are available. Top-level declarations (`const`, `let`, `function`, `import`) persist between lines.
 
@@ -69,7 +69,7 @@ Besides the Node.js globals and `require`, an rc file can use:
 
 ### The brush object
 
-In both modes, the `brush` global lets you read and write bash variables without leaving JavaScript:
+With the addon, the `brush` global lets you read and write bash variables without leaving JavaScript:
 
 ```
 brush$ x=hello
@@ -86,10 +86,10 @@ Available methods:
 
 | Method | Description |
 |--------|-------------|
-| `brush.get(name)` | Get a variable value |
-| `brush.set(name, value)` | Set a variable value |
+| `brush.get(name)` | Get a variable value: a string, an array, or an object for an associative array (`undefined` when unset) |
+| `brush.set(name, value)` | Set a variable value (for an exported variable, use `process.env`) |
 | `brush.unset(name)` | Unset a variable |
-| `brush.names(pattern)` | List variable names matching pattern |
+| `brush.names()` | List the shell's own command names: aliases, functions, built-ins and reserved words |
 | `brush.cwd()` | Get the shell's working directory |
 | `brush.interrupt()` | Send SIGINT to the current command |
 
