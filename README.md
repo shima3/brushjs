@@ -22,9 +22,8 @@ Without the addon, brushjs runs in JavaScript mode only. With the addon, a line 
 
 ```bash
 $ brushjs
-Welcome to brushjs.
-$ switches between JavaScript and brush mode.
-It is in JavaScript mode now.
+Welcome to brushjs 0.0.1 (Node.js v22.15.0).
+Mode: brush (bash). A line of $ switches the mode.
 brush$ pwd
 /home/user
 brush$ $
@@ -55,7 +54,18 @@ The REPL has two modes, switched with `$`:
 
 In both modes:
 - Line history (↑/↓) is saved and restored between sessions
-- An rc file (`~/.config/brushjs/rc.shljs`) is run on startup
+- An rc file is run on startup (see below)
+
+### The rc file
+
+When the REPL starts, it runs `~/.config/brushjs/rc.brushjs` (or `$XDG_CONFIG_HOME/brushjs/rc.brushjs`) as JavaScript. Without that file, it runs the standard one, [`lib/rc.brushjs`](lib/rc.brushjs), which shows the version and the mode. Copy the standard one there to change the greeting.
+
+Besides the Node.js globals and `require`, an rc file can use:
+
+| Name | Description |
+|------|-------------|
+| `brushjs.version` | The version of brushjs |
+| `brushjs.mode` | The current mode: `"brush"` or `"js"` (`"sh"` after `$` without the addon) |
 
 ### The brush object
 
