@@ -1,15 +1,17 @@
 // The interactive mode of brushjs: Node.js's repl with brush mode.
 // A line of $ switches between JavaScript mode (prompt "> ") and
-// brush mode (prompt "$ ").
+// brush mode (prompt "brush$ ").
 
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync, readFileSync, renameSync, copyFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { start as nodeStartRepl } from "node:repl";
 import { loadBrush } from "./brush.js";
 
 const require = createRequire(import.meta.url);
+const __dirname = join(fileURLToPath(import.meta.url), "..");
 const PROMPTS = { js: "> ", sh: "$ ", brush: "brush$ " };
 
 // The rc file: $XDG_CONFIG_HOME/brushjs/rc.shljs or ~/.config/brushjs/rc.shljs.
@@ -89,14 +91,6 @@ export function greet() {
 
 export async function startRepl({ rc = true, brush = null, noVersion = false } = {}) {
   const hasBrush = Boolean(brush);
-
-  if (!noVersion && hasBrush) {
-    if (process.stdin.isTTY && process.stdout.isTTY) {
-      try {
-        process.stdout.write("Brush addon available\n");
-      } catch {}
-    }
-  }
 
   greet();
 

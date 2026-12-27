@@ -28,6 +28,7 @@
     "access": "public"
   },
   "scripts": {
+    "brushjs": "node bin/brushjs.js",
     "build-brush": "node helper/cargo.js brush",
     "test": "node --test \"test/*.test.js\""
   },
