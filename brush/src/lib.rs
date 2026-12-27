@@ -370,6 +370,31 @@ pub fn exited() -> bool {
   EXITED.load(Ordering::SeqCst)
 }
 
+/// Makes the standard input blocking or not, and gives whether it was.
+/// Node.js makes a terminal non-blocking, for itself and for the commands
+/// that share it, whose reads then fail (EAGAIN). On Windows, it does
+/// nothing and gives true.
+#[napi]
+pub fn stdin_blocking(blocking: bool) -> bool {
+  #[cfg(unix)]
+  unsafe {
+    let flags = libc::fcntl(0, libc::F_GETFL);
+    if flags == -1 {
+      return true;
+    }
+    let new = if blocking { flags & !libc::O_NONBLOCK } else { flags | libc::O_NONBLOCK };
+    if new != flags {
+      libc::fcntl(0, libc::F_SETFL, new);
+    }
+    flags & libc::O_NONBLOCK == 0
+  }
+  #[cfg(not(unix))]
+  {
+    let _ = blocking;
+    true
+  }
+}
+
 // Asks the thread of the shell for a list of names.
 fn list(msg: fn(std::sync::mpsc::Sender<Vec<String>>) -> Msg) -> Result<Vec<String>> {
   let (reply, answer) = std::sync::mpsc::channel();
@@ -547,7 +572,11 @@ async fn run_text(
   *shell.open_files_mut() = kept;
   let result = if INTERRUPTED.load(Ordering::SeqCst) || stop.stopped.load(Ordering::SeqCst) { None } else { result };
   match result {
-    None => Ok(-1),
+    None => {
+      // $? as bash has it after SIGINT: 128 and the number of the signal.
+      shell.set_last_exit_status(130);
+      Ok(-1)
+    }
     // exit (not in a subshell) ends the shell: 256 is added, for the
     // interactive mode of brush (shljs --brush, PLAN 5.54), which ends then.
     Some(Ok(r)) => Ok(i32::from(u8::from(r.exit_code)) + if r.is_exit() { 256 } else { 0 }),

@@ -1,6 +1,6 @@
 // The interactive mode with the real brush addon, its lines piped in.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -96,6 +96,28 @@ test("exit ends brushjs also through a function, eval and builtin", { skip }, ()
   assert.equal(start("exit() { builtin exit 6; }", "exit").status, 6);
   assert.equal(start("eval 'exit 8'").status, 8);
   assert.equal(start("echo a | exit 5", "$", "$", "true", "exit").status, 0);
+});
+
+test("Ctrl-C stops the line that runs, not brushjs", { skip, timeout: 20000 }, async () => {
+  // In a process group of its own, which gets SIGINT as from a terminal.
+  const child = spawn(process.execPath, [bin], {
+    cwd: root,
+    detached: true,
+    env: { ...process.env, XDG_CONFIG_HOME: join(root, "config"), XDG_STATE_HOME: join(root, "state") },
+  });
+  let out = "";
+  let sent = false;
+  child.stdout.setEncoding("utf8").on("data", (text) => {
+    out += text;
+    if (!sent && out.includes("=start")) {
+      sent = true;
+      setTimeout(() => process.kill(-child.pid, "SIGINT"), 300);
+    }
+  });
+  child.stdin.end('echo =start; sleep 15; echo =slept\necho "=$?"\n');
+  const status = await new Promise((resolve) => child.on("close", resolve));
+  assert.equal(status, 0);
+  assert.deepEqual([...out.matchAll(/=(.*)/g)].map((m) => m[1]), ["start", "130"]);
 });
 
 test("the shell runs only what was typed", { skip }, () => {

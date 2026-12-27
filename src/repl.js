@@ -150,6 +150,7 @@ export async function startRepl({ rc = true, brush = null } = {}) {
   let exiting = false;
   let exitCode = null; // of exit in a brush line, after which no line runs
   let currentBrush = brush;
+  let running = null; // the brush line that runs, for Ctrl-C
 
   globalThis.brushjs = {
     version: version(),
@@ -175,6 +176,25 @@ export async function startRepl({ rc = true, brush = null } = {}) {
   const displayPrompt = () => {
     if (!exiting) repl.displayPrompt();
   };
+
+  // While a brush line runs, the terminal is the command's: in its usual
+  // mode, where Ctrl-C is SIGINT, and with its input not read here. The line
+  // editor has it in raw mode, where Ctrl-C is only a character.
+  const terminal = Boolean(process.stdin.isTTY && repl.terminal);
+  let wasBlocking = true;
+  function lendTerminal() {
+    if (!terminal || exiting) return;
+    repl.pause();
+    process.stdin.setRawMode(false);
+    // Node.js reads it without blocking; a command such as cat cannot.
+    wasBlocking = currentBrush.stdinBlocking?.(true) ?? true;
+  }
+  function takeTerminal() {
+    if (!terminal || exiting) return;
+    if (!wasBlocking) currentBrush.stdinBlocking(false);
+    process.stdin.setRawMode(true);
+    repl.resume();
+  }
 
   // One line at a time, as pasted or piped lines come at once: each starts
   // in the directory and the mode that the one before it left.
@@ -208,9 +228,15 @@ export async function startRepl({ rc = true, brush = null } = {}) {
     if (currentMode === "brush" && hasBrush) {
       // Wait for brush command to complete before showing prompt.
       try {
+        running = { timer: null, stuck: false };
+        lendTerminal();
         exitCode = await runBrushLine(line, currentBrush);
       } catch (e) {
         process.stderr.write(`brushjs: brushroom: ${e.message}\n`);
+      } finally {
+        clearTimeout(running.timer);
+        running = null;
+        takeTerminal();
       }
       if (exitCode !== null) {
         if (!exiting) repl.close();
@@ -241,11 +267,17 @@ export async function startRepl({ rc = true, brush = null } = {}) {
     queue.finally(() => process.exit(exitCode ?? 0));
   });
 
-  // SIGINT handler.
+  // Ctrl-C while a brush line runs. brush cannot stop a loop that runs only
+  // commands of its own (while :; do :; done): then, a second Ctrl-C ends
+  // brushjs.
   process.on("SIGINT", () => {
-    if (hasBrush && currentMode === "brush" && currentBrush) {
-      currentBrush.interrupt?.();
-    }
+    if (!running) return;
+    if (running.stuck) process.exit(130);
+    currentBrush.interrupt?.();
+    running.timer ??= setTimeout((line) => {
+      line.stuck = true;
+      process.stderr.write("\nbrushjs: the command does not stop; Ctrl-C again ends brushjs\n");
+    }, 1000, running);
   });
 
   // Setup history.
@@ -287,8 +319,8 @@ async function runBrushLine(line, brush) {
       // Error occurred.
       process.stderr.write(`brushjs: brushroom: ${status}\n`);
     } else if (status === -1) {
-      // Interrupted.
-      process.stderr.write("brushjs: brushroom: interrupted\n");
+      // Interrupted. The terminal has shown ^C, without the end of its line.
+      process.stderr.write(process.stdin.isTTY ? "\n" : "brushjs: brushroom: interrupted\n");
     }
     // status === 0 means success, nothing to report.
   } catch (e) {
