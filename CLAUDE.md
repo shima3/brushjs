@@ -16,7 +16,7 @@ Notes for AI agents (Claude Code) working in this repository. Keep it short: it 
 ## Building and testing
 
 - `npm test` skips the tests when there is no addon or it is older than 0.1.1, and on Windows. Skipped is not passed: look at the number of skipped tests.
-- `package-lock.json` still has the addon 0.1.0, so `npm ci` alone gives skipped tests. After it, run `npm install --no-save @shima3/shljs-brush@^0.1.1`, or build the addon with `npm run build-brush` (cargo). A built addon in `brush/` is used before the one of npm.
+- `npm ci` installs the addon of `package-lock.json` from npm. To test a change in `brush/`, build it with `npm run build-brush` (cargo): a built addon in `brush/` is used before the one of npm.
 - To run BrushJS or ShlJS by hand for a test, set `HOME`, `XDG_CONFIG_HOME` and `XDG_STATE_HOME` (on Windows `USERPROFILE` too) to a folder of the test: they write the history of the user, and move an old one.
 - CI is the workflow `brush-release`, on pull requests that change the addon or BrushJS. It does not run on `main`. A macOS job that ended with "The job was not acquired by Runner" never started: run it again.
 
