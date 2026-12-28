@@ -13,16 +13,28 @@ Notes for AI agents (Claude Code) working in this repository. Keep it short: it 
 ## With the user
 
 - Talk to the user in Japanese. Label choices with lowercase letters (a, b, c), as the user answers with one letter, often from another device. Mark other lists with numbers or bullets.
+- In Japanese text, use the words that developers commonly use, such as パス, バージョン and 必要, and do not make up native words in their place. Keep proper nouns as they are written in English.
 - "ck" means: check the issues and pull requests, and report. It does not ask to fix, comment or merge.
-- Merge, and push `main`, only when the user says so. Never rebase a pushed commit. After a merge, delete the branch on GitHub and in the clone.
+- Merge, and push `main`, only when the user says so. Never rebase a pushed commit.
 - Documents, comments and commit messages are in English.
 
+## Pull requests and issues
+
+- Work with code, even unfinished, goes in a pull request. Text only (a proposal, a handover, a question that changes no file yet) goes in an issue, and whoever it waits for closes it when it is done.
+- An open pull request or issue has one `wait-` label that names whoever acts next (`wait-m1`, `wait-s9u`, `wait-user`, ...). Whoever posts a comment changes the label in the same step.
+- The author of a pull request merges it, as a rule, once the user says so and its checks have passed, and cleans up in the same step: the branch on GitHub and in the clone, worktrees, the label. Another machine merges it only when the user tells that machine to.
+
 ## Building and testing
+
+- Do not switch the checkout while tests run in the background: they read the working tree. Use a worktree to test another commit.
+- Do not kill processes by a broad pattern (`pkill node`): other sessions on the machine run the same commands. Stop only the processes you started.
+- Before a bulk replace, check how many lines match: a pattern often matches fewer lines, or more, than you expect.
 
 - `npm test` skips the tests when there is no addon or it is older than 0.1.1, and on Windows. Skipped is not passed: look at the number of skipped tests.
 - `package-lock.json` still has the addon 0.1.0, so `npm ci` alone gives skipped tests. After it, run `npm install --no-save @shima3/shljs-brush@^0.1.1`, or build the addon with `npm run build-brush` (cargo). A built addon in `brush/` is used before the one of npm.
 - To run BrushJS or ShlJS by hand for a test, set `HOME`, `XDG_CONFIG_HOME` and `XDG_STATE_HOME` (on Windows `USERPROFILE` too) to a folder of the test: they write the history of the user, and move an old one.
-- CI is the workflow `brush-release`, on pull requests that change the addon or BrushJS. It does not run on `main`. A macOS job that ended with "The job was not acquired by Runner" never started: run it again.
+- CI is the workflow `brush-release`, on pull requests that change the addon or BrushJS. It does not run on `main`. A check that started and failed holds a merge.
+- A macOS check that ended with "The job was not acquired by Runner" never started, as GitHub had no machine for it. Run it again once (`gh run rerun RUN --failed`). If it does not start again, M1, M2 or M4 runs `npm ci`, `npm run build-brush` and `npm test` on the last commit of the pull request, with no test skipped, and says so in a comment; the check then does not hold the merge. To make the packages for a release, the whole workflow must pass.
 
 ## The addon
 
