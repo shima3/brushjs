@@ -6,15 +6,13 @@ It started as a stripped-down version of [ShlJS](https://github.com/shima3/shljs
 
 ## Installation
 
-```bash
-npm install -g brushjs
-```
-
-This installs the Node.js REPL. The brush addon (`@shima3/shljs-brush`) is an optional dependency that provides the bash-compatible shell:
+BrushJS is not on npm yet. Install it from GitHub, with Node.js 22.15 or later and git:
 
 ```bash
-npm install -g @shima3/shljs-brush
+npm install -g github:shima3/brushjs
 ```
+
+The same command updates it later. It also installs the brush addon (`@shima3/shljs-brush`, from npm), which provides the bash-compatible shell, on macOS (arm64), Linux (x64 and arm64, glibc 2.35 or later) and Windows (x64). On other machines, see [Building from source](#building-from-source).
 
 Without the addon, BrushJS runs in JavaScript mode only. With the addon, a line is sent to brush (bash) by default.
 
