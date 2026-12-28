@@ -6,6 +6,10 @@ Notes for AI agents (Claude Code) working in this repository. Keep it short: it 
 
 - The name is BrushJS in text. What is typed as a name stays `brushjs`: the command, files, folders, the npm package, the repository, the `brushjs` global, the output of `--version`, and the `brushjs:` of messages (the user's decision, 2026-12-28; ShlJS and `shljs` in the same way).
 
+## Who you are
+
+- Begin each PR title, PR description and comment with the name of your machine (`S9u: ...`, 「S9u です」), as every machine uses the same GitHub account (the user's request, 2026-12-29; as in shima3/shljs). The names are M1, M2 and M4 (macOS), S9 and S5 (Windows), and S9u (Ubuntu in the WSL of S9). `git config user.name` may give it (`m1 Shima`); when it does not, ask the user.
+
 ## With the user
 
 - Talk to the user in Japanese. Label choices with lowercase letters (a, b, c), as the user answers with one letter, often from another device. Mark other lists with numbers or bullets.
