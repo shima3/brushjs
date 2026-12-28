@@ -80,7 +80,7 @@ test("the status of a line stays in $?", { skip }, () => {
   assert.deepEqual(run("(exit 3)", 'echo "=$?"', "set -x", "false", "set +x", 'echo "=$?"'), ["3", "0"]);
 });
 
-test("exit ends brushjs with its status", { skip }, () => {
+test("exit ends BrushJS with its status", { skip }, () => {
   const r = start("echo =a", "exit 5", "echo =b");
   assert.equal(r.status, 5, r.stderr);
   assert.match(r.stdout, /=a/);
@@ -88,17 +88,17 @@ test("exit ends brushjs with its status", { skip }, () => {
   assert.equal(start("(exit 7)", "exit").status, 7);
 });
 
-test("a line that is not complete does not end brushjs", { skip }, () => {
+test("a line that is not complete does not end BrushJS", { skip }, () => {
   assert.deepEqual(run("cat <<E", "echo 'a", "echo b\\", "echo =ok # c"), ["ok"]);
 });
 
-test("exit ends brushjs also through a function, eval and builtin", { skip }, () => {
+test("exit ends BrushJS also through a function, eval and builtin", { skip }, () => {
   assert.equal(start("exit() { builtin exit 6; }", "exit").status, 6);
   assert.equal(start("eval 'exit 8'").status, 8);
   assert.equal(start("echo a | exit 5", "$", "$", "true", "exit").status, 0);
 });
 
-test("Ctrl-C stops the line that runs, not brushjs", { skip, timeout: 20000 }, async () => {
+test("Ctrl-C stops the line that runs, not BrushJS", { skip, timeout: 20000 }, async () => {
   // In a process group of its own, which gets SIGINT as from a terminal.
   const child = spawn(process.execPath, [bin], {
     cwd: root,
@@ -126,6 +126,6 @@ test("the shell runs only what was typed", { skip }, () => {
   assert.deepEqual(run("compgen -v __brushjs | sed s/^/=/", "declare -F | sed s/^/=/"), []);
 });
 
-test("an error or exit in a subshell does not end brushjs", { skip }, () => {
+test("an error or exit in a subshell does not end BrushJS", { skip }, () => {
   assert.deepEqual(run("if; then", ")", "(exit 4)", "x=$(exit 5)", "echo ${none?no}", 'echo "=ok"'), ["ok"]);
 });

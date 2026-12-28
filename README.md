@@ -1,4 +1,4 @@
-# brushjs
+# BrushJS
 
 A Node.js REPL with a brush (bash-compatible) mode. Run bash commands from a persistent shell while also working with JavaScript in the same process.
 
@@ -16,13 +16,13 @@ This installs the Node.js REPL. The brush addon (`@shima3/shljs-brush`) is an op
 npm install -g @shima3/shljs-brush
 ```
 
-Without the addon, brushjs runs in JavaScript mode only. With the addon, a line is sent to brush (bash) by default.
+Without the addon, BrushJS runs in JavaScript mode only. With the addon, a line is sent to brush (bash) by default.
 
 ## Quick start
 
 ```bash
 $ brushjs
-Welcome to brushjs 0.0.1 (Node.js v22.15.0).
+Welcome to BrushJS 0.0.1 (Node.js v22.15.0).
 Mode: brush (bash). A line of $ switches the mode.
 brush$ pwd
 /home/user
@@ -48,7 +48,7 @@ Hello from bash!
 
 The REPL has two modes, switched with `$`:
 
-- **Brush mode** (prompt `brush$ `): Lines are sent to the brush shell. `pwd`, `ls`, `cd`, `echo`, etc. work as expected. Shell state (variables, working directory, functions) persists between lines. `export` and `unset` also change `process.env`. `exit [status]` ends brushjs. (Both need version 0.1.1 or later of the addon: with 0.1.0, an `export` ends with its line and `exit` does nothing.) Ctrl-C stops the command that runs. A loop of only shell built-ins, such as `while :; do :; done`, cannot be stopped; a second Ctrl-C then ends brushjs.
+- **Brush mode** (prompt `brush$ `): Lines are sent to the brush shell. `pwd`, `ls`, `cd`, `echo`, etc. work as expected. Shell state (variables, working directory, functions) persists between lines. `export` and `unset` also change `process.env`. `exit [status]` ends BrushJS. (Both need version 0.1.1 or later of the addon: with 0.1.0, an `export` ends with its line and `exit` does nothing.) Ctrl-C stops the command that runs. A loop of only shell built-ins, such as `while :; do :; done`, cannot be stopped; a second Ctrl-C then ends BrushJS.
 
 - **JavaScript mode** (prompt `> `): Lines are evaluated as JavaScript. All Node.js globals are available. Top-level declarations (`const`, `let`, `function`, `import`) persist between lines.
 
@@ -64,7 +64,7 @@ Besides the Node.js globals and `require`, an rc file can use:
 
 | Name | Description |
 |------|-------------|
-| `brushjs.version` | The version of brushjs |
+| `brushjs.version` | The version of BrushJS |
 | `brushjs.mode` | The current mode: `"brush"` or `"js"` (`"sh"` after `$` without the addon) |
 
 ### The brush object
@@ -95,7 +95,7 @@ Available methods:
 
 ### Building from source
 
-To develop brushjs, clone and build the brush addon:
+To develop BrushJS, clone and build the brush addon:
 
 ```bash
 git clone https://github.com/shima3/brushjs.git
@@ -109,13 +109,13 @@ The addon (`brush/`) is written in Rust using [brush](https://github.com/reubeno
 
 ## How it works
 
-brushjs embeds the brush shell (Rust/binary addon) in a Node.js process. Each line typed in brush mode is sent to the same shell instance, preserving state between calls. JavaScript runs in the main thread via Node.js's REPL, sharing the same process.
+BrushJS embeds the brush shell (Rust/binary addon) in a Node.js process. Each line typed in brush mode is sent to the same shell instance, preserving state between calls. JavaScript runs in the main thread via Node.js's REPL, sharing the same process.
 
 This is different from ShlJS's approach (`bashroom`), which spawns a new bash process per command.
 
 ## Comparison with ShlJS
 
-| Feature | ShlJS | brushjs |
+| Feature | ShlJS | BrushJS |
 |---------|-------|---------|
 | Shell command syntax (`$ `) | Yes | No |
 | JavaScript mode | Yes | Yes |

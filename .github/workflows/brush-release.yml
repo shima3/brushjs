@@ -1,11 +1,11 @@
 # The npm packages of the addon: builds it for the four OSes, makes
 # @shima3/shljs-brush and its four packages of the OSes with brush/pack.js
-# and npm pack, installs each with brushjs on its OS and runs brushjs there.
+# and npm pack, installs each with BrushJS on its OS and runs BrushJS there.
 # The artifact brush-packages has the five .tgz files, which the user
 # publishes by hand (brush/README.md). It publishes nothing and has no token.
 #
 # Run it by hand (Run workflow) to make the packages; it also runs on pull
-# requests that change the addon or brushjs. The actions are pinned by commit
+# requests that change the addon or BrushJS. The actions are pinned by commit
 # hashes, as they build what is published. It comes from the workflow of the
 # same name in shima3/shljs.
 name: brush-release
@@ -80,7 +80,7 @@ jobs:
           ls -l "$T/tgz"
       # The packages of the other OSes are not on npm until they are
       # published: --omit=optional, and the one of this OS by its file.
-      - name: install them with brushjs, and run a few lines
+      - name: install them with BrushJS, and run a few lines
         run: |
           T=$(cd "$RUNNER_TEMP" && pwd)
           mkdir "$T/app"
@@ -94,7 +94,7 @@ jobs:
           echo "$out"
           case "$out" in *"brush 3"*) ;; *) exit 1 ;; esac
           test "$status" = 4
-      # The tests run the installed brushjs, with the packaged addon. They
+      # The tests run the installed BrushJS, with the packaged addon. They
       # skip themselves on Windows; elsewhere, none may be skipped.
       - name: the tests with the packages
         if: runner.os != 'Windows'

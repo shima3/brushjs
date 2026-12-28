@@ -1,4 +1,4 @@
-// The interactive mode of brushjs: Node.js's repl with brush mode.
+// The interactive mode of BrushJS: Node.js's repl with brush mode.
 // A line of $ switches between JavaScript mode (prompt "> ") and
 // brush mode (prompt "brush$ ").
 
@@ -269,14 +269,14 @@ export async function startRepl({ rc = true, brush = null } = {}) {
 
   // Ctrl-C while a brush line runs. brush cannot stop a loop that runs only
   // commands of its own (while :; do :; done): then, a second Ctrl-C ends
-  // brushjs.
+  // BrushJS.
   process.on("SIGINT", () => {
     if (!running) return;
     if (running.stuck) process.exit(130);
     currentBrush.interrupt?.();
     running.timer ??= setTimeout((line) => {
       line.stuck = true;
-      process.stderr.write("\nbrushjs: the command does not stop; Ctrl-C again ends brushjs\n");
+      process.stderr.write("\nbrushjs: the command does not stop; Ctrl-C again ends BrushJS\n");
     }, 1000, running);
   });
 
@@ -310,7 +310,7 @@ async function runBrushLine(line, brush) {
     const status = await r.done;
     // 256 is added to the status of exit, but also to that of an error, as
     // of the syntax, after which the REPL goes on. The addon 0.1.0 does not
-    // tell them apart: there, exit does not end brushjs.
+    // tell them apart: there, exit does not end BrushJS.
     if (status >= 256 && brush.exited?.()) return status - 256;
     carryCwd(brush);
     carryExports(brush, env);

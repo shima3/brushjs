@@ -49,7 +49,7 @@ export function loadBrush() {
     }
   } catch {}
 
-  const e = new Error("shljs-brush: the addon is not there: install @shima3/shljs-brush or build in a ShlJS clone");
+  const e = new Error("shljs-brush: the addon is not there: install @shima3/shljs-brush or build it in a clone of BrushJS (npm run build-brush)");
   e.code = "MODULE_NOT_FOUND";
   throw e;
 }
