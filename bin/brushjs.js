@@ -10,7 +10,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const srcBase = pathToFileURL(join(__dirname, "..", "src")).href;
 
 async function main() {
-  const { loadBrush } = await import(`${srcBase}/brush.js`);
+  const { loadBrush, noBrushMessage } = await import(`${srcBase}/brush.js`);
   const { startRepl } = await import(`${srcBase}/repl.js`);
 
   function usage() {
@@ -48,7 +48,7 @@ async function main() {
     brush = loadBrush();
   } catch (e) {
     if (e.code === "MODULE_NOT_FOUND") {
-      process.stderr.write("brushjs: no brush addon: install @shima3/shljs-brush\n");
+      process.stderr.write(`brushjs: ${noBrushMessage()}\n`);
       // Start in JS mode without brush.
       startRepl({ brush: null });
       return;

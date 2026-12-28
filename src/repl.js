@@ -199,7 +199,14 @@ export async function startRepl({ rc = true, brush = null } = {}) {
   // One line at a time, as pasted or piped lines come at once: each starts
   // in the directory and the mode that the one before it left.
   let queue = Promise.resolve();
+  // Node.js's own listener would take each line that starts with a dot as a
+  // command of the REPL, also ./script. It gets an empty line instead, by
+  // which it knows that Ctrl-C was not pressed twice; runLine has the
+  // commands.
+  const [nodeLine] = repl.listeners("line");
+  if (nodeLine) repl.removeListener("line", nodeLine);
   repl.on("line", (line) => {
+    if (!repl.editorMode) nodeLine?.call(repl, ""); // .load is in editor mode
     queue = queue.then(() => runLine(line));
   });
 
@@ -222,6 +229,20 @@ export async function startRepl({ rc = true, brush = null } = {}) {
       }
       repl.setPrompt(PROMPTS[currentMode]);
       displayPrompt();
+      return;
+    }
+
+    // The commands of Node.js's REPL, such as .exit and .help, in every
+    // mode. They show the prompt themselves.
+    const [, name, rest] = /^\.(\S+)\s*(.*)$/.exec(trimmed) ?? [];
+    if (name && Object.hasOwn(repl.commands, name)) {
+      if (name === "exit") exitCode = 0;
+      try {
+        repl.commands[name].action.call(repl, rest);
+      } catch (e) {
+        // At the end of a piped input, there is no prompt to show.
+        if (e.code !== "ERR_USE_AFTER_CLOSE") throw e;
+      }
       return;
     }
 
