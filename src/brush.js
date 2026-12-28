@@ -3,7 +3,7 @@
 // Exported as a function so the REPL can call it on demand.
 
 import { createRequire } from "node:module";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -52,6 +52,28 @@ export function loadBrush() {
   const e = new Error("shljs-brush: the addon is not there: install @shima3/shljs-brush or build it in a clone of BrushJS (npm run build-brush)");
   e.code = "MODULE_NOT_FOUND";
   throw e;
+}
+
+// What to tell the user when there is no addon. npm installs only the one of
+// its OS, so the BrushJS of Windows, which WSL finds in PATH too, has none
+// for Linux.
+export function noBrushMessage() {
+  const root = join(__dirname, "..");
+  const here = `${process.platform}-${process.arch}`;
+  const prefix = "shljs-brush-";
+  let others = [];
+  try {
+    others = readdirSync(join(root, "node_modules", "@shima3")).filter((n) => n.startsWith(prefix)).map((n) => n.slice(prefix.length)).filter((n) => !`${n}-`.startsWith(`${here}-`));
+  } catch {}
+  const lines = [`no brush addon for ${here} in ${root}`];
+  if (others.length) {
+    lines.push(`  This BrushJS was installed on another OS (${others.join(", ")}). Install it on this one too:`);
+  } else {
+    lines.push("  Install BrushJS again, or build the addon (README.md, Building from source):");
+  }
+  lines.push("    npm install -g github:shima3/brushjs");
+  if (others.length && process.platform !== "win32") lines.push("  If you have done so, run hash -r: the shell may remember where the other one is.");
+  return lines.join("\n");
 }
 
 // A value of the addon ({ kind, value, keys, values }) as JavaScript has it.

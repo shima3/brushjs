@@ -1,7 +1,7 @@
 // The interactive mode with the real brush addon, its lines piped in.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -128,4 +128,38 @@ test("the shell runs only what was typed", { skip }, () => {
 
 test("an error or exit in a subshell does not end BrushJS", { skip }, () => {
   assert.deepEqual(run("if; then", ")", "(exit 4)", "x=$(exit 5)", "echo ${none?no}", 'echo "=ok"'), ["ok"]);
+});
+
+test("a script by its path runs once, without a message of the REPL", { skip }, () => {
+  writeFileSync(join(root, "script.sh"), "#!/bin/sh\necho \"=$1\"\n", { mode: 0o755 });
+  const r = start("./script.sh a");
+  assert.match(r.stdout, /=a/);
+  assert.doesNotMatch(r.stdout + r.stderr, /Invalid REPL keyword/);
+});
+
+test(".help and .exit are commands in both modes, and only that", { skip }, () => {
+  for (const mode of [[], ["$"]]) {
+    const r = start(...mode, ".help", ".exit", ...(mode.length ? ["$"] : []), "echo =late");
+    assert.equal(r.status, 0);
+    assert.equal(r.stderr, "");
+    assert.match(r.stdout, /\.exit +Exit the REPL/);
+    assert.doesNotMatch(r.stdout, /=late|not found/);
+  }
+});
+
+test("a number that starts with a dot is JavaScript", { skip }, () => {
+  assert.match(start("$", ".5 + 1").stdout, /1\.5/);
+});
+
+test("without the addon, it says where it looked, and names the one of another OS", () => {
+  const app = join(root, "app");
+  for (const name of ["bin", "src", "lib", "package.json"]) cpSync(fileURLToPath(new URL(`../${name}`, import.meta.url)), join(app, name), { recursive: true });
+  const env = { ...process.env, XDG_CONFIG_HOME: join(root, "config"), XDG_STATE_HOME: join(root, "state") };
+  const run = () => spawnSync(process.execPath, [join(app, "bin", "brushjs.js")], { cwd: root, input: "1 + 1\n", encoding: "utf8", timeout: 20000, env });
+  const alone = run();
+  assert.equal(alone.status, 0);
+  assert.ok(alone.stderr.includes(`${process.platform}-${process.arch} in ${app}`), alone.stderr);
+  assert.doesNotMatch(alone.stderr, /another OS/);
+  mkdirSync(join(app, "node_modules", "@shima3", "shljs-brush-other-os"), { recursive: true });
+  assert.match(run().stderr, /another OS \(other-os\)/);
 });
