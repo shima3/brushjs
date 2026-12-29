@@ -1,8 +1,7 @@
 // The interactive mode with the real brush addon, its lines piped in.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { createRequire } from "node:module";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,14 +16,6 @@ try {
   skip = "no brush addon";
 }
 if (process.platform === "win32") skip = "the paths are of Unix";
-
-// Up to 0.1.2 of the addon, Ctrl-C did not end a line with read. The addon
-// that npm run build-brush makes is used first, and is newer.
-let skipRead = skip;
-if (!skip && !existsSync(new URL("../brush/target/release", import.meta.url))) {
-  const { version } = createRequire(import.meta.url)("@shima3/shljs-brush/package.json");
-  if (["0.1.1", "0.1.2"].includes(version)) skipRead = "the addon is older than 0.1.3";
-}
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "brushjs-test-")));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -270,7 +261,7 @@ function terminal(steps, first, ...args) {
   return r.stdout;
 }
 
-test("Ctrl-C at read ends the line, also in a loop, with the status 130", { skip: skipRead, timeout: 60000 }, () => {
+test("Ctrl-C at read ends the line, also in a loop, with the status 130", { skip, timeout: 60000 }, () => {
   // The echo of what is typed has no =N or @N: they are in two parts there.
   // The first line shows that the REPL is ready.
   const steps = [
@@ -286,7 +277,7 @@ test("Ctrl-C at read ends the line, also in a loop, with the status 130", { skip
   assert.deepEqual(out.match(/[=@](?:late)?\d+(?:,\w+)*/g), ["=0", "@1", "=130", "@2", "=130,2", "@3", "=130,3", "@4", "=130,4", "@5", "=0,5,ok", "=1,6"], out);
 });
 
-test("Ctrl-C ends a script file by SIGINT", { skip: skipRead, timeout: 60000 }, () => {
+test("Ctrl-C ends a script file by SIGINT", { skip, timeout: 60000 }, () => {
   for (const line of ["read v", "sleep 5", "while :; do :; done", "(read v)"]) {
     writeFileSync(join(root, "int.brush"), `echo @1\n${line}\necho =late\n`);
     const out = terminal([["\x03", "=late"]], "@1", join(root, "int.brush"));
