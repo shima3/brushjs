@@ -239,9 +239,12 @@ def wait(text):
                 data = os.read(fd, 4096)
             except OSError:
                 break
+            if not data: # the end, on macOS
+                break
             seen += data
             out += data
 wait(sys.argv[2])
+time.sleep(0.2) # a command that is just starting can miss Ctrl-C
 for keys, text in steps:
     os.write(fd, keys.encode())
     wait(text)
