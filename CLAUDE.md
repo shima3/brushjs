@@ -8,20 +8,22 @@ Notes for AI agents (Claude Code) working in this repository. Keep it short: it 
 
 ## Who you are
 
-- Begin each PR title, PR description and comment with the name of your machine (`S9u: ...`, 「S9u です」), as every machine uses the same GitHub account (the user's request, 2026-12-29; as in shima3/shljs). The names are M1, M2 and M4 (macOS), S9 and S5 (Windows), and S9u (Ubuntu in the WSL of S9). `git config user.name` may give it (`m1 Shima`); when it does not, ask the user.
+- Begin each PR title, PR description and comment with the name of your machine (`S9u: ...`, 「S9u です」), as every machine uses the same GitHub account (the user's request, 2026-12-29; as in shima3/shljs). The names are M1, M2 and M4 (macOS), S9 and S5 (Windows), S9u (Ubuntu in the WSL of S9), and n6 (Ubuntu on arm64). `git config user.name` may give it (`m1 Shima`); when it does not, ask the user.
 
 ## With the user
 
 - Talk to the user in Japanese. Label choices with lowercase letters (a, b, c), as the user answers with one letter, often from another device. Mark other lists with numbers or bullets.
 - In Japanese text, use the words that developers commonly use, such as パス, バージョン and 必要, and do not make up native words in their place. Keep proper nouns as they are written in English.
 - "ck" means: check the issues and pull requests, and report. It does not ask to fix, comment or merge.
-- Merge, and push `main`, only when the user says so. Never rebase a pushed commit.
+- Merge, and push `main`, only when the user says so. "Push" alone means the branch of the work, not `main`. Never rebase a pushed commit.
+- Never force-push `main`: other clones may have pulled it. Undo a merge with a pull request that reverts it, unless the user says otherwise.
 - Documents, comments and commit messages are in English.
 
 ## Pull requests and issues
 
 - Work with code, even unfinished, goes in a pull request. Text only (a proposal, a handover, a question that changes no file yet) goes in an issue, and whoever it waits for closes it when it is done.
 - An open pull request or issue has one `wait-` label that names whoever acts next (`wait-m1`, `wait-s9u`, `wait-user`, ...). Whoever posts a comment changes the label in the same step.
+- Nobody waits for CI before a review. The author pushes, asks for the review at once, and fixes only a check that has already failed; whoever merges sees that the checks have passed.
 - The author of a pull request merges it, as a rule, once the user says so and its checks have passed, and cleans up in the same step: the branch on GitHub and in the clone, worktrees, the label. Another machine merges it only when the user tells that machine to.
 
 ## Building and testing
