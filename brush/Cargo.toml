@@ -1,6 +1,6 @@
 [package]
 name = "shljs-brush"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 license = "MIT"
 description = "brushroom of ShlJS: brush, a bash-compatible shell, in a Node.js addon (docs/PLAN-ja.md 5.54)"

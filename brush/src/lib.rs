@@ -195,6 +195,9 @@ fn jobs() -> &'static Mutex<tokio::sync::mpsc::UnboundedSender<Msg>> {
             }
           };
           watch_exit(&mut shell);
+          if let Some(stdin) = unbuffered_stdin() {
+            shell.open_files_mut().set_fd(0, stdin);
+          }
           // The variables that brush exports of its own, not from the
           // environment of the process (HOME on Windows, SHLVL): they stay
           // (S9's review of shima3/shljs#251).
@@ -230,6 +233,28 @@ fn jobs() -> &'static Mutex<tokio::sync::mpsc::UnboundedSender<Msg>> {
       .expect("shljs-brush: a thread");
     Mutex::new(tx)
   })
+}
+
+// The standard input as a file. brush reads it through std::io::Stdin, whose
+// buffer takes up to 8 KiB at once: after read, the rest was lost for the
+// commands that brush runs (read v; cat). It is set once, in the shell, not
+// for each text, as exec <file must be able to replace it. None leaves
+// that of brush: on Windows, a console, which std::io::Stdin reads as
+// Unicode, and no standard input at all.
+fn unbuffered_stdin() -> Option<brush_core::openfiles::OpenFile> {
+  let stdin = std::io::stdin();
+  #[cfg(unix)]
+  let own = std::os::fd::AsFd::as_fd(&stdin).try_clone_to_owned();
+  #[cfg(windows)]
+  let own = {
+    use std::io::IsTerminal;
+    use std::os::windows::io::{AsHandle, AsRawHandle};
+    if stdin.is_terminal() || stdin.as_raw_handle().is_null() {
+      return None;
+    }
+    stdin.as_handle().try_clone_to_owned()
+  };
+  Some(std::fs::File::from(own.ok()?).into())
 }
 
 // A value of brush as JavaScript gets it; None for a variable that is
