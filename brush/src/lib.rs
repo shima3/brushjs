@@ -154,6 +154,164 @@ fn watch_exit(shell: &mut Shell) {
   }
 }
 
+// The read of brush, which Read runs.
+#[cfg(unix)]
+static BRUSH_READ: OnceLock<Registration<DefaultShellExtensions>> = OnceLock::new();
+
+// The built-in read: that of brush, but for Ctrl-C at a terminal. brush makes
+// the terminal give Ctrl-C as a character then, not as SIGINT, and its read
+// only fails with 1: the rest of the line ran, and a loop with read could not
+// be stopped. Here, the terminal is read through Keys, which sees that
+// character; the process group then gets SIGINT, as the terminal sends it
+// while another command runs, and the text ends.
+#[cfg(unix)]
+struct Read(Vec<CommandArg>);
+
+#[cfg(unix)]
+impl ParseArgs for Read {
+  fn content(name: &str, content_type: ContentType, options: &ContentOptions) -> std::result::Result<String, brush_core::Error> {
+    BRUSH_READ.get().map_or_else(|| Ok(String::new()), |r| r.content(name, content_type, options))
+  }
+
+  fn parse(invocation: Invocation<'_>) -> std::result::Result<Self, UsageError> {
+    let mut args = vec![CommandArg::from(invocation.name())];
+    args.extend(invocation.into_args());
+    Ok(Self(args))
+  }
+}
+
+#[cfg(unix)]
+impl Builtin<DefaultShellExtensions> for Read {
+  type Error = brush_core::Error;
+
+  async fn execute(self, mut context: ExecutionContext<'_>) -> std::result::Result<ExecutionResult, Self::Error> {
+    use std::io::Write;
+    let Some(read) = BRUSH_READ.get() else {
+      return Ok(ExecutionResult::success());
+    };
+    let (fd, prompt) = read_options(&self.0);
+    let pressed = Arc::new(AtomicBool::new(false));
+    if let Some(file) = context.try_fd(fd).filter(|f| f.is_terminal()) {
+      // brush shows the prompt of -p only when it sees a terminal, which a
+      // Stream is not.
+      if let Some(prompt) = prompt {
+        let mut stderr = context.stderr();
+        write!(stderr, "{prompt}")?;
+        stderr.flush()?;
+      }
+      let keys = Keys { file, pressed: pressed.clone() };
+      context.params.set_fd(fd, brush_core::openfiles::OpenFile::Stream(Box::new(keys)));
+    }
+    let result = read.execute(context, self.0).await?;
+    if !pressed.load(Ordering::SeqCst) {
+      return Ok(result);
+    }
+    // Now, as brush has put the terminal back: SIGINT may end the process.
+    if !INTERRUPTED.swap(true, Ordering::SeqCst) {
+      // SAFETY: kill has no conditions.
+      unsafe {
+        libc::kill(0, libc::SIGINT);
+      }
+    }
+    // run_text looks at INTERRUPTED when this waits, and drops the text. In a
+    // thread of its own (a pipeline), only this subshell ends, by exit; then
+    // run_text wakes.
+    tokio::task::yield_now().await;
+    let mut result = ExecutionResult::new(130);
+    result.next_control_flow = brush_core::ExecutionControlFlow::ExitShell;
+    Ok(result)
+  }
+}
+
+// The file descriptor (-u) and the prompt (-p) of the arguments of read, the
+// first of which is its name.
+#[cfg(unix)]
+fn read_options(args: &[CommandArg]) -> (brush_core::ShellFd, Option<String>) {
+  let (mut fd, mut prompt) = (0, None);
+  let mut args = args.iter().skip(1).map(ToString::to_string);
+  while let Some(arg) = args.next() {
+    let Some(letters) = arg.strip_prefix('-').filter(|l| !l.is_empty() && *l != "-") else {
+      break;
+    };
+    for (i, c) in letters.char_indices() {
+      if !"adinNptu".contains(c) {
+        continue;
+      }
+      // The value is the rest of the argument, or the next one.
+      let rest = &letters[i + 1..];
+      let value = if rest.is_empty() { args.next().unwrap_or_default() } else { rest.to_string() };
+      match c {
+        'p' => prompt = Some(value),
+        'u' => fd = value.parse().unwrap_or(0),
+        _ => {}
+      }
+      break;
+    }
+  }
+  (fd, prompt)
+}
+
+// A terminal that read reads: pressed is set when Ctrl-C is read.
+#[cfg(unix)]
+struct Keys {
+  file: brush_core::openfiles::OpenFile,
+  pressed: Arc<AtomicBool>,
+}
+
+#[cfg(unix)]
+impl std::io::Read for Keys {
+  fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+    // SIGINT came before brush changed the terminal: as if read here.
+    if INTERRUPTED.load(Ordering::SeqCst) && !buf.is_empty() {
+      buf[0] = 3;
+      self.pressed.store(true, Ordering::SeqCst);
+      return Ok(1);
+    }
+    let n = self.file.read(buf)?;
+    if buf[..n].contains(&3) {
+      self.pressed.store(true, Ordering::SeqCst);
+    }
+    Ok(n)
+  }
+}
+
+#[cfg(unix)]
+impl std::io::Write for Keys {
+  fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+    self.file.write(buf)
+  }
+
+  fn flush(&mut self) -> std::io::Result<()> {
+    self.file.flush()
+  }
+}
+
+#[cfg(unix)]
+impl brush_core::openfiles::Stream for Keys {
+  fn clone_box(&self) -> Box<dyn brush_core::openfiles::Stream> {
+    Box::new(Self { file: self.file.clone(), pressed: self.pressed.clone() })
+  }
+
+  fn try_clone_to_owned(&self) -> std::result::Result<std::os::fd::OwnedFd, brush_core::Error> {
+    Ok(self.file.try_borrow_as_fd()?.try_clone_to_owned()?)
+  }
+
+  fn try_borrow_as_fd(&self) -> std::result::Result<std::os::fd::BorrowedFd<'_>, brush_core::Error> {
+    self.file.try_borrow_as_fd()
+  }
+}
+
+// Puts Read in the place of the read of brush.
+#[cfg(unix)]
+fn watch_read(shell: &mut Shell) {
+  let Some(read) = shell.builtins().get("read").cloned() else {
+    return;
+  };
+  if BRUSH_READ.set(read).is_ok() {
+    shell.builtins_mut().register("read", Registration::of::<Read>());
+  }
+}
+
 // The thread of the shell, started by the first call.
 fn jobs() -> &'static Mutex<tokio::sync::mpsc::UnboundedSender<Msg>> {
   JOBS.get_or_init(|| {
@@ -195,6 +353,8 @@ fn jobs() -> &'static Mutex<tokio::sync::mpsc::UnboundedSender<Msg>> {
             }
           };
           watch_exit(&mut shell);
+          #[cfg(unix)]
+          watch_read(&mut shell);
           if let Some(stdin) = unbuffered_stdin() {
             shell.open_files_mut().set_fd(0, stdin);
           }
