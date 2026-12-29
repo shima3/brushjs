@@ -40,9 +40,7 @@ async function main() {
     if (arg === "--version" || arg === "-v") { version(); }
     else if (arg === "--help" || arg === "-h") { usage(); }
     else if (arg === "-e" && i + 1 < argv.length) { evalCode = argv[++i]; }
-    else if (arg.startsWith("-") && scriptFile) { scriptArgs.push(arg); }
     else if (arg.startsWith("-")) { usage(); }
-    else if (scriptFile) { scriptArgs.push(arg); }
     else { scriptFile = arg; scriptArgs = argv.slice(i + 1); break; }
   }
 
@@ -85,24 +83,16 @@ async function main() {
       process.stderr.write(`brushjs: ${status}\n`);
       process.exit(1);
     }
-    process.exit(typeof status === "number" ? status & 255 : 0);
-    return;
+    process.exit(status & 255); // 256 is added by exit and set -e
   }
 
-  // Run eval code: evaluate once, no output, exit on error.
+  // Run the code of -e, as node -e does: Node.js shows an error with its
+  // line and exits with 1, and waits for timers and promises.
   if (evalCode !== null) {
-    // -e '' is like Node.js: silently exit 0.
-    if (evalCode === "") { process.exit(0); }
-    try {
-      globalThis.require = createRequire(join(process.cwd(), "[eval]"));
-      globalThis.brush = brushGlobal(brush);
-      const { Script } = await import("node:vm");
-      const script = new Script(evalCode, { filename: "[eval]" });
-      script.runInThisContext();
-    } catch (err) {
-      process.stderr.write(`${err.message}\n`);
-      process.exit(1);
-    }
+    globalThis.require = createRequire(join(process.cwd(), "[eval]"));
+    globalThis.brush = brushGlobal(brush);
+    const { Script } = await import("node:vm");
+    new Script(evalCode, { filename: "[eval]" }).runInThisContext();
     return;
   }
 

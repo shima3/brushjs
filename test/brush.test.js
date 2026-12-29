@@ -208,6 +208,11 @@ test("file arguments are passed via set --", { skip }, () => {
   assert.equal(r.status, 0);
   assert.match(r.stdout, /=one/);
   assert.match(r.stdout, /=two/);
+
+  // Also those that look like options of brushjs, or have quotes.
+  const r2 = spawnScript(join(root, "args.brush"), "-e", "it's $HOME");
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.equal(r2.stdout, "=-e\n=it's $HOME\n");
 });
 
 test("-e runs JavaScript code", { skip }, () => {
@@ -221,7 +226,7 @@ test("-e runs JavaScript code", { skip }, () => {
 
   const r3 = spawnScript("-e", "throw new Error('boom')");
   assert.equal(r3.status, 1);
-  assert.match(r3.stderr, /boom/);
+  assert.match(r3.stderr, /\[eval\]:1\n[^]*boom/); // with the line
 
   // -e '' is like Node.js: silently exit 0, no REPL.
   const r4 = spawnScript("-e", "");
