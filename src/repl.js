@@ -8,7 +8,6 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { start as nodeStartRepl } from "node:repl";
-import { Readable } from "node:stream";
 import { brushGlobal } from "./brush.js";
 import { inspect as utilInspect } from "node:util";
 
@@ -145,10 +144,10 @@ function runRc() {
   }
 }
 
-export async function startRepl({ rc = true, brush = null, scriptMode = false, mode = null, input = null } = {}) {
+export async function startRepl({ rc = true, brush = null } = {}) {
   const hasBrush = Boolean(brush);
 
-  let currentMode = mode ?? (hasBrush ? "brush" : "js");
+  let currentMode = hasBrush ? "brush" : "js";
   let exiting = false;
   let exitCode = null; // of exit in a brush line, after which no line runs
   let currentBrush = brush;
@@ -161,15 +160,14 @@ export async function startRepl({ rc = true, brush = null, scriptMode = false, m
   if (hasBrush) globalThis.brush = brushGlobal(brush);
 
   // Before the REPL starts, as that shows the first prompt.
-  if (rc && !scriptMode) runRc();
+  if (rc) runRc();
 
   // Use Node.js's built-in REPL with custom eval that delegates to line handler.
   const repl = nodeStartRepl({
-    prompt: scriptMode ? "" : (hasBrush ? PROMPTS.brush : PROMPTS.js),
+    prompt: hasBrush ? PROMPTS.brush : PROMPTS.js,
     useGlobal: true,
-    input: input ?? process.stdin,
+    input: process.stdin,
     output: process.stdout,
-    terminal: scriptMode ? false : undefined,
     eval: (cmd, context, filename, callback) => {
       // We don't use eval - we handle everything in the 'line' event.
       // Just return without doing anything.
@@ -305,16 +303,14 @@ export async function startRepl({ rc = true, brush = null, scriptMode = false, m
   });
 
   // Setup history.
-  if (!scriptMode) {
-    try {
-      await prepareHistory(historyPath());
-      if (repl.setupHistory) {
-        repl.setupHistory(historyPath(), () => {});
-      }
-    } catch {}
-  }
+  try {
+    await prepareHistory(historyPath());
+    if (repl.setupHistory) {
+      repl.setupHistory(historyPath(), () => {});
+    }
+  } catch {}
 
-  if (!scriptMode) repl.displayPrompt();
+  repl.displayPrompt();
 }
 
 // Runs a line in the shell. Gives the status of exit when the line had it,
