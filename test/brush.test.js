@@ -1,7 +1,8 @@
 // The interactive mode with the real brush addon, its lines piped in.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +17,14 @@ try {
   skip = "no brush addon";
 }
 if (process.platform === "win32") skip = "the paths are of Unix";
+
+// Before 0.1.2, the addon took more of the standard input than read needs.
+// The addon that npm run build-brush makes is used first, and is newer.
+let skipStdin = skip;
+if (!skip && !existsSync(new URL("../brush/target/release", import.meta.url))) {
+  const { version } = createRequire(import.meta.url)("@shima3/shljs-brush/package.json");
+  if (["0.1.0", "0.1.1"].includes(version)) skipStdin = "the addon is older than 0.1.2";
+}
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "brushjs-test-")));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -208,6 +217,26 @@ test("file arguments are passed via set --", { skip }, () => {
   const r2 = spawnScript(join(root, "args.brush"), "-e", "it's $HOME");
   assert.equal(r2.status, 0, r2.stderr);
   assert.equal(r2.stdout, "=-e\n=it's $HOME\n");
+});
+
+test("read leaves the rest of the standard input to the next commands", { skip: skipStdin }, () => {
+  const script = join(root, "stdin.brush");
+  const env = { ...process.env, XDG_CONFIG_HOME: join(root, "config"), XDG_STATE_HOME: join(root, "state") };
+  const output = (text) => {
+    writeFileSync(script, text + "\n");
+    return spawnSync(process.execPath, [bin, script], { cwd: root, input: "l1\nl2\nl3\n", encoding: "utf8", timeout: 20000, env }).stdout;
+  };
+  assert.equal(output('read v; echo "=$v"; cat'), "=l1\nl2\nl3\n");
+  assert.equal(output('read -n 1 v; echo "=$v"; read w; echo "=$w"; cat'), "=l\n=1\nl2\nl3\n");
+  assert.equal(output('(read v; echo "=$v"); cat'), "=l1\nl2\nl3\n");
+});
+
+test("exec replaces the standard input, and can put it back", { skip }, () => {
+  writeFileSync(join(root, "exec.txt"), "file\n");
+  writeFileSync(join(root, "exec.brush"), "exec 3<&0 <exec.txt; cat; exec <&3; cat\n");
+  const env = { ...process.env, XDG_CONFIG_HOME: join(root, "config"), XDG_STATE_HOME: join(root, "state") };
+  const r = spawnSync(process.execPath, [bin, join(root, "exec.brush")], { cwd: root, input: "l1\n", encoding: "utf8", timeout: 20000, env });
+  assert.equal(r.stdout, "file\nl1\n", r.stderr);
 });
 
 test("-e runs JavaScript code", { skip }, () => {
