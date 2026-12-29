@@ -9,7 +9,6 @@ import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { start as nodeStartRepl } from "node:repl";
 import { brushGlobal } from "./brush.js";
-import { inspect as utilInspect } from "node:util";
 
 const require = createRequire(import.meta.url);
 const __dirname = join(fileURLToPath(import.meta.url), "..");
@@ -274,7 +273,7 @@ export async function startRepl({ rc = true, brush = null } = {}) {
       const script = new Script(line, { filename: "repl", eval: "var" });
       const result = script.runInThisContext();
       if (result !== undefined) {
-        console.log(utilInspect(result));
+        console.log(repl.writer(result)); // as Node.js's REPL shows it
       }
       displayPrompt();
     } catch (error) {

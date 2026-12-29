@@ -36,14 +36,12 @@ function start(...lines) {
 function run(...lines) {
   const r = start(...lines);
   assert.equal(r.status, 0, r.stderr);
-  // util.inspect wraps string output in single quotes, e.g. '=/path'
-  // strip the trailing quote if present
-  return [...r.stdout.matchAll(/=(.+)$/gm)].map((m) => m[1].replace(/'$/, ''));
+  return [...r.stdout.matchAll(/=(.*)/g)].map((m) => m[1]);
 }
 
 test("cd stays for the next lines and for JavaScript", { skip }, () => {
   assert.deepEqual(
-    run("cd real", 'echo "=$(pwd)"', "$", '"=" + process.cwd()', "$", "cd - >/dev/null", 'echo "=$PWD"'),
+    run("cd real", 'echo "=$(pwd)"', "$", 'console.log("=" + process.cwd())', "$", "cd - >/dev/null", 'echo "=$PWD"'),
     [join(root, "real"), join(root, "real"), root],
   );
 });
@@ -63,7 +61,7 @@ test("cd works from a removed directory", { skip }, () => {
 test("the brush global reads and writes variables", { skip }, () => {
   assert.deepEqual(
     run("x=hello", "a=(1 'b c')", "declare -A m=([k]=v)", "$",
-      '"=" + JSON.stringify([brush.get("x"), brush.get("a"), brush.get("m"), brush.get("none")])',
+      'console.log("=" + JSON.stringify([brush.get("x"), brush.get("a"), brush.get("m"), brush.get("none")]))',
       'brush.set("y", "world"); brush.set("b", ["p", "q r"]); brush.set("n", { k: 5 }); brush.unset("x")',
       "$", 'echo "=$y ${b[1]} ${n[k]} ${x-unset}"'),
     ['["hello",["1","b c"],{"k":"v"},null]', "world q r 5 unset"],
@@ -72,18 +70,15 @@ test("the brush global reads and writes variables", { skip }, () => {
 
 test("export and unset stay, also in process.env", { skip }, () => {
   assert.deepEqual(
-    run("export FOO='a b'", 'echo "=$FOO"', "/usr/bin/env | grep ^FOO=", "$", '"=" + process.env.FOO', 'process.env.FOO = "js"', "$",
-      'echo "=$FOO"', "unset FOO", 'echo "=${FOO-unset}"', "$", '"=" + ("FOO" in process.env) + Boolean(process.env.PATH)'),
+    run("export FOO='a b'", 'echo "=$FOO"', "/usr/bin/env | grep ^FOO=", "$", 'console.log("=" + process.env.FOO)', 'process.env.FOO = "js"', "$",
+      'echo "=$FOO"', "unset FOO", 'echo "=${FOO-unset}"', "$", 'console.log("=" + ("FOO" in process.env) + Boolean(process.env.PATH))'),
     ["a b", "a b", "a b", "js", "unset", "falsetrue"],
   );
 });
 
 test("arrays and array-like strings display differently", { skip }, () => {
-  const r = start("a=(1 'b c')", "s=\"[ '1', 'b c' ]\"", "$", 'brush.get("a")', 'brush.get("s")');
-  // Array display: single-quoted elements, no double quotes around the whole thing
-  assert.ok(r.stdout.includes("brush$ [") && r.stdout.includes("'1'"));
-  // String display: wrapped in double quotes
-  assert.ok(r.stdout.includes('"[') && r.stdout.includes(']"'));
+  const { stdout } = start("a=(1 'b c')", "s=\"[ '1', 'b c' ]\"", "$", 'brush.get("a")', 'brush.get("s")');
+  assert.match(stdout, /\[ '1', 'b c' \]\n"\[ '1', 'b c' \]"\n/);
 });
 
 test("the status of a line stays in $?", { skip }, () => {
