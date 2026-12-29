@@ -24,6 +24,8 @@ Notes for AI agents (Claude Code) working in this repository. Keep it short: it 
 - Work with code, even unfinished, goes in a pull request. Text only (a proposal, a handover, a question that changes no file yet) goes in an issue, and whoever it waits for closes it when it is done.
 - An open pull request or issue has one `wait-` label that names whoever acts next (`wait-m1`, `wait-s9u`, `wait-user`, ...). Whoever posts a comment changes the label in the same step.
 - Nobody waits for CI before a review. The author pushes, asks for the review at once, and fixes only a check that has already failed; whoever merges sees that the checks have passed.
+- Answer each point of a review in a comment: done, or why not. Push the fixes to the branch of the same pull request; do not close it and open another one.
+- Write the text of a pull request or a comment to a file, and pass it with `--body-file`. In `--body "..."`, the shell runs what is between backticks, and `\n` stays as it is.
 - The author of a pull request merges it, as a rule, once the user says so and its checks have passed, and cleans up in the same step: the branch on GitHub and in the clone, worktrees, the label. Another machine merges it only when the user tells that machine to.
 
 ## Building and testing
