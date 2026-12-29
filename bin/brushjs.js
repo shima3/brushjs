@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// brushjs [--version] [--help]
-// Runs an interactive REPL with brush mode.
+// brushjs [--version] [--help] [-e code] [file]
+// Runs an interactive REPL with brush mode, or a script file.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
+import { Readable } from "node:stream";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const srcBase = pathToFileURL(join(__dirname, "..", "src")).href;
@@ -14,7 +15,7 @@ async function main() {
   const { startRepl } = await import(`${srcBase}/repl.js`);
 
   function usage() {
-    process.stderr.write("usage: brushjs [--version] [--help]\n");
+    process.stderr.write("usage: brushjs [--version] [--help] [-e code] [file]\n");
     process.exit(2);
   }
 
@@ -30,16 +31,17 @@ async function main() {
   }
 
   const argv = process.argv.slice(2);
-  if (argv.length > 1) {
-    usage();
-  }
+  let evalCode = null;
+  let scriptFile = null;
 
-  if (argv[0] === "--version" || argv[0] === "-v") {
-    version();
-  }
-
-  if (argv[0] === "--help" || argv[0] === "-h") {
-    usage();
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--version" || arg === "-v") { version(); }
+    else if (arg === "--help" || arg === "-h") { usage(); }
+    else if (arg === "-e" && i + 1 < argv.length) { evalCode = argv[++i]; }
+    else if (arg.startsWith("-")) { usage(); }
+    else if (scriptFile) { usage(); }
+    else { scriptFile = arg; }
   }
 
   // Load the brush addon if available.
@@ -54,6 +56,15 @@ async function main() {
       return;
     }
     throw e;
+  }
+
+  // Pipe eval code or a script file to stdin.
+  if (evalCode || scriptFile) {
+    const content = evalCode ?? readFileSync(scriptFile, "utf8");
+    const input = Readable.from(content);
+    input.pause(); // Don't emit data until the REPL requests it.
+    startRepl({ brush, scriptMode: true, input, mode: evalCode ? "js" : "brush" });
+    return;
   }
 
   // Start the REPL.
