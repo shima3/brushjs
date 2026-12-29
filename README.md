@@ -73,7 +73,7 @@ With the addon, the `brush` global lets you read and write bash variables withou
 brush$ x=hello
 brush$ $
 > brush.get("x")
-"hello"
+hello
 > brush.set("y", "world")
 > $
 brush$ echo $y
