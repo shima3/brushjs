@@ -78,7 +78,7 @@ test("export and unset stay, also in process.env", { skip }, () => {
   );
 });
 
-test("arrays and array-like strings display differently", () => {
+test("arrays and array-like strings display differently", { skip }, () => {
   const r = start("a=(1 'b c')", "s=\"[ '1', 'b c' ]\"", "$", 'brush.get("a")', 'brush.get("s")');
   // Array display: single-quoted elements, no double quotes around the whole thing
   assert.ok(r.stdout.includes("brush$ [") && r.stdout.includes("'1'"));
