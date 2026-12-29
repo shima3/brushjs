@@ -223,10 +223,26 @@ test("-e runs JavaScript code", { skip }, () => {
   assert.equal(r3.status, 1);
   assert.match(r3.stderr, /boom/);
 
+  // -e '' is like Node.js: silently exit 0, no REPL.
   const r4 = spawnScript("-e", "");
-  assert.equal(r4.status, 0);  // -e '' starts REPL
-  assert.match(r4.stdout, /brush\$/);
-  assert.doesNotMatch(r4.stderr, /brushjs:/);
+  assert.equal(r4.status, 0);
+  assert.equal(r4.stdout, "");
+  assert.equal(r4.stderr, "");
+});
+
+test("-e with setTimeout and Promise.reject", { skip }, () => {
+  const r = spawnScript("-e", "setTimeout(() => { process.exit(42); }, 10);");
+  assert.equal(r.status, 42);
+
+  const r2 = spawnScript("-e", "Promise.reject(new Error('async fail'));");
+  assert.equal(r2.status, 1);
+  assert.match(r2.stderr, /async fail/);
+});
+
+test("-e with require and brush", { skip }, () => {
+  const r = spawnScript("-e", "require('fs'); brush.set('x', 'hello'); console.log(brush.get('x'));");
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /hello/);
 });
 
 test("-e and file together shows usage", { skip }, () => {
