@@ -36,7 +36,9 @@ function start(...lines) {
 function run(...lines) {
   const r = start(...lines);
   assert.equal(r.status, 0, r.stderr);
-  return [...r.stdout.matchAll(/=(.*)/g)].map((m) => m[1]);
+  // util.inspect wraps string output in single quotes, e.g. '=/path'
+  // strip the trailing quote if present
+  return [...r.stdout.matchAll(/=(.+)$/gm)].map((m) => m[1].replace(/'$/, ''));
 }
 
 test("cd stays for the next lines and for JavaScript", { skip }, () => {
@@ -74,6 +76,14 @@ test("export and unset stay, also in process.env", { skip }, () => {
       'echo "=$FOO"', "unset FOO", 'echo "=${FOO-unset}"', "$", '"=" + ("FOO" in process.env) + Boolean(process.env.PATH)'),
     ["a b", "a b", "a b", "js", "unset", "falsetrue"],
   );
+});
+
+test("arrays and array-like strings display differently", () => {
+  const r = start("a=(1 'b c')", "s=\"[ '1', 'b c' ]\"", "$", 'brush.get("a")', 'brush.get("s")');
+  // Array display: single-quoted elements, no double quotes around the whole thing
+  assert.ok(r.stdout.includes("brush$ [") && r.stdout.includes("'1'"));
+  // String display: wrapped in double quotes
+  assert.ok(r.stdout.includes('"[') && r.stdout.includes(']"'));
 });
 
 test("the status of a line stays in $?", { skip }, () => {
