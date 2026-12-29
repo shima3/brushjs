@@ -17,9 +17,11 @@ use std::task::Poll;
 
 use brush_builtins::{BuiltinSet, ShellBuilderExt};
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, Registration, UsageError};
-use brush_core::extensions::DefaultShellExtensions;
+use brush_core::extensions::{DefaultErrorFormatter, DefaultProcessLauncher, DefaultTaskSpawner, ProcessLauncher, ShellExtensionsImpl, TaskSpawner};
+use brush_core::processes::{ChildProcess, LaunchRequest};
+use brush_core::tasks::TaskHandle;
 use brush_core::variables::{ShellValue, ShellVariable};
-use brush_core::{CommandArg, ExecutionContext, ExecutionResult, Shell, SourceInfo};
+use brush_core::{CommandArg, ExecutionContext, ExecutionResult, SourceInfo};
 use napi::bindgen_prelude::*;
 use napi::JsDeferred;
 use napi_derive::napi;
@@ -108,8 +110,87 @@ static JOBS: OnceLock<Mutex<tokio::sync::mpsc::UnboundedSender<Msg>>> = OnceLock
 // as of the syntax, and the status of both has 256 added.
 static EXITED: AtomicBool = AtomicBool::new(false);
 
+// The shell of brush, with Launcher and Spawner.
+type Extensions = ShellExtensionsImpl<DefaultErrorFormatter, Launcher, Spawner>;
+type Shell = brush_core::Shell<Extensions>;
+
+// Starts the commands as brush does, but makes brush wait once before it
+// looks whether the command has ended. A command that Ctrl-C ends while it
+// starts has ended by then, and brush would go on to the next command at
+// once, before run_text or Spawner looks for Ctrl-C (M1 in #20). No budget of tokio is
+// left after this, so the first look at the command only wakes the run again.
+#[derive(Clone, Default)]
+struct Launcher(DefaultProcessLauncher);
+
+impl ProcessLauncher for Launcher {
+  fn spawn(&self, request: LaunchRequest) -> std::io::Result<ChildProcess> {
+    let child = self.0.spawn(request);
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    // The budget is 128; the loop ends too where there is no limit.
+    for _ in 0..1024 {
+      if std::pin::pin!(tokio::task::coop::consume_budget()).poll(&mut cx).is_pending() {
+        break;
+      }
+    }
+    child
+  }
+
+  fn exec(&self, request: LaunchRequest) -> std::io::Error {
+    self.0.exec(request)
+  }
+}
+
+// Whether Ctrl-C was pressed while the text runs. The flag may not be set
+// yet: the handler of SIGINT runs on any thread of the process, which may run
+// later than this one (shima3/shljs#264). So, as bash does, a child that
+// SIGINT ended counts as Ctrl-C too: it is looked at before brush reaps it.
+fn ctrl_c() -> bool {
+  if !INTERRUPTED.load(Ordering::SeqCst) && sigint::child_ended_by_it() {
+    INTERRUPTED.store(true, Ordering::SeqCst);
+  }
+  INTERRUPTED.load(Ordering::SeqCst)
+}
+
+// brush runs subshells, $(...) and the stages of a pipeline in threads of
+// their own, which reap their commands: run_text does not see how those
+// ended, and does not stop the threads when it drops the text. So each looks
+// for Ctrl-C itself, wakes run_text and ends, by unwinding, as its future has
+// no result to give; no message is written, and brush drops what it holds.
+#[derive(Clone, Default)]
+struct Spawner(DefaultTaskSpawner);
+
+impl TaskSpawner for Spawner {
+  fn spawn<F>(&self, future: F) -> TaskHandle<F::Output>
+  where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+  {
+    self.0.spawn(future)
+  }
+
+  fn spawn_blocking<F>(&self, future: F) -> impl Future<Output = TaskHandle<F::Output>> + Send + use<F>
+  where
+    F: Future + Send + 'static,
+    F::Output: Send + Sync + 'static,
+  {
+    self.0.spawn_blocking(async move {
+      let mut future = std::pin::pin!(future);
+      std::future::poll_fn(|cx| {
+        if ctrl_c() {
+          if let Some(stop) = RUNNING.lock().unwrap().as_ref() {
+            stop.notify.notify_one();
+          }
+          std::panic::resume_unwind(Box::new("Ctrl-C"));
+        }
+        future.as_mut().poll(cx)
+      })
+      .await
+    })
+  }
+}
+
 // The exit of brush, which Exit runs.
-static BRUSH_EXIT: OnceLock<Registration<DefaultShellExtensions>> = OnceLock::new();
+static BRUSH_EXIT: OnceLock<Registration<Extensions>> = OnceLock::new();
 
 // The built-in exit: that of brush, but for setting EXITED.
 struct Exit(Vec<CommandArg>);
@@ -126,10 +207,10 @@ impl ParseArgs for Exit {
   }
 }
 
-impl Builtin<DefaultShellExtensions> for Exit {
+impl Builtin<Extensions> for Exit {
   type Error = brush_core::Error;
 
-  async fn execute(self, context: ExecutionContext<'_>) -> std::result::Result<ExecutionResult, Self::Error> {
+  async fn execute(self, context: ExecutionContext<'_, Extensions>) -> std::result::Result<ExecutionResult, Self::Error> {
     let subshell = context.shell.is_subshell();
     let Some(exit) = BRUSH_EXIT.get() else {
       return Ok(ExecutionResult::success());
@@ -156,7 +237,7 @@ fn watch_exit(shell: &mut Shell) {
 
 // The read of brush, which Read runs.
 #[cfg(unix)]
-static BRUSH_READ: OnceLock<Registration<DefaultShellExtensions>> = OnceLock::new();
+static BRUSH_READ: OnceLock<Registration<Extensions>> = OnceLock::new();
 
 // The built-in read: that of brush, but for Ctrl-C at a terminal. brush makes
 // the terminal give Ctrl-C as a character then, not as SIGINT, and its read
@@ -212,10 +293,10 @@ impl brush_core::BuiltinError for ReadError {
 }
 
 #[cfg(unix)]
-impl Builtin<DefaultShellExtensions> for Read {
+impl Builtin<Extensions> for Read {
   type Error = ReadError;
 
-  async fn execute(self, mut context: ExecutionContext<'_>) -> std::result::Result<ExecutionResult, Self::Error> {
+  async fn execute(self, mut context: ExecutionContext<'_, Extensions>) -> std::result::Result<ExecutionResult, Self::Error> {
     let Some(read) = BRUSH_READ.get() else {
       return Ok(ExecutionResult::success());
     };
@@ -364,7 +445,7 @@ fn jobs() -> &'static Mutex<tokio::sync::mpsc::UnboundedSender<Msg>> {
           // before that of a run (sigint::catch), it runs after it.
           #[cfg(windows)]
           let _ = tokio::signal::windows::ctrl_c();
-          let built = Shell::builder()
+          let built = brush_core::Shell::builder_with_extensions::<Extensions>()
             .default_builtins(BuiltinSet::BashMode)
             .kill_external_commands_on_drop(true)
             .build()
@@ -760,16 +841,10 @@ async fn run_text(
   // command that SIGINT ended; brush leaves the functions and scopes it
   // entered when its future is dropped. brush itself would go on to the
   // next command at once, when the child ends; this is looked at first
-  // whenever the run wakes. The flag may not be set yet then: the handler of
-  // SIGINT runs on any thread of the process, which may run later than this
-  // one (shima3/shljs#264). So, as bash does, a child that SIGINT ended
-  // counts as Ctrl-C too: it is looked at before brush reaps it.
+  // whenever the run wakes.
   let mut notified = Box::pin(stop.notify.notified());
   let interrupted = std::future::poll_fn(|cx| {
-    if INTERRUPTED.load(Ordering::SeqCst) || stop.stopped.load(Ordering::SeqCst) || notified.as_mut().poll(cx).is_ready() {
-      Poll::Ready(())
-    } else if sigint::child_ended_by_it() {
-      INTERRUPTED.store(true, Ordering::SeqCst);
+    if stop.stopped.load(Ordering::SeqCst) || notified.as_mut().poll(cx).is_ready() || ctrl_c() {
       Poll::Ready(())
     } else {
       Poll::Pending
