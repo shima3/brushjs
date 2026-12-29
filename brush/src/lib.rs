@@ -180,29 +180,53 @@ impl ParseArgs for Read {
   }
 }
 
+// An error of the read of brush, which has the name of the command already:
+// brush puts it before that of Read again.
+#[cfg(unix)]
+#[derive(Debug)]
+struct ReadError(brush_core::Error);
+
+#[cfg(unix)]
+impl std::fmt::Display for ReadError {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    let text = self.0.to_string();
+    f.write_str(text.strip_prefix("read: ").unwrap_or(&text))
+  }
+}
+
+#[cfg(unix)]
+impl std::error::Error for ReadError {}
+
+#[cfg(unix)]
+impl From<&ReadError> for brush_core::ExecutionExitCode {
+  fn from(e: &ReadError) -> Self {
+    Self::from(&e.0)
+  }
+}
+
+#[cfg(unix)]
+impl brush_core::BuiltinError for ReadError {
+  fn as_io_error(&self) -> Option<&std::io::Error> {
+    self.0.as_io_error()
+  }
+}
+
 #[cfg(unix)]
 impl Builtin<DefaultShellExtensions> for Read {
-  type Error = brush_core::Error;
+  type Error = ReadError;
 
   async fn execute(self, mut context: ExecutionContext<'_>) -> std::result::Result<ExecutionResult, Self::Error> {
-    use std::io::Write;
     let Some(read) = BRUSH_READ.get() else {
       return Ok(ExecutionResult::success());
     };
     let (fd, prompt) = read_options(&self.0);
     let pressed = Arc::new(AtomicBool::new(false));
     if let Some(file) = context.try_fd(fd).filter(|f| f.is_terminal()) {
-      // brush shows the prompt of -p only when it sees a terminal, which a
-      // Stream is not.
-      if let Some(prompt) = prompt {
-        let mut stderr = context.stderr();
-        write!(stderr, "{prompt}")?;
-        stderr.flush()?;
-      }
-      let keys = Keys { file, pressed: pressed.clone() };
+      let prompt = prompt.zip(context.try_fd(2));
+      let keys = Keys { file, pressed: pressed.clone(), prompt: Arc::new(Mutex::new(prompt)) };
       context.params.set_fd(fd, brush_core::openfiles::OpenFile::Stream(Box::new(keys)));
     }
-    let result = read.execute(context, self.0).await?;
+    let result = read.execute(context, self.0).await.map_err(ReadError)?;
     if !pressed.load(Ordering::SeqCst) {
       return Ok(result);
     }
@@ -230,9 +254,12 @@ fn read_options(args: &[CommandArg]) -> (brush_core::ShellFd, Option<String>) {
   let (mut fd, mut prompt) = (0, None);
   let mut args = args.iter().skip(1).map(ToString::to_string);
   while let Some(arg) = args.next() {
-    let Some(letters) = arg.strip_prefix('-').filter(|l| !l.is_empty() && *l != "-") else {
-      break;
+    let Some(letters) = arg.strip_prefix('-').filter(|l| !l.is_empty()) else {
+      continue; // brush takes options after the names too
     };
+    if letters == "-" {
+      break;
+    }
     for (i, c) in letters.char_indices() {
       if !"adinNptu".contains(c) {
         continue;
@@ -251,11 +278,15 @@ fn read_options(args: &[CommandArg]) -> (brush_core::ShellFd, Option<String>) {
   (fd, prompt)
 }
 
-// A terminal that read reads: pressed is set when Ctrl-C is read.
+// A terminal that read reads: pressed is set when Ctrl-C is read. brush shows
+// the prompt of -p only when it sees a terminal, which a Stream is not: it is
+// shown (on the file next to it) when brush first asks for the descriptor, to
+// set the terminal, which is after it has checked the arguments.
 #[cfg(unix)]
 struct Keys {
   file: brush_core::openfiles::OpenFile,
   pressed: Arc<AtomicBool>,
+  prompt: Arc<Mutex<Option<(String, brush_core::openfiles::OpenFile)>>>,
 }
 
 #[cfg(unix)]
@@ -289,7 +320,7 @@ impl std::io::Write for Keys {
 #[cfg(unix)]
 impl brush_core::openfiles::Stream for Keys {
   fn clone_box(&self) -> Box<dyn brush_core::openfiles::Stream> {
-    Box::new(Self { file: self.file.clone(), pressed: self.pressed.clone() })
+    Box::new(Self { file: self.file.clone(), pressed: self.pressed.clone(), prompt: self.prompt.clone() })
   }
 
   fn try_clone_to_owned(&self) -> std::result::Result<std::os::fd::OwnedFd, brush_core::Error> {
@@ -297,6 +328,10 @@ impl brush_core::openfiles::Stream for Keys {
   }
 
   fn try_borrow_as_fd(&self) -> std::result::Result<std::os::fd::BorrowedFd<'_>, brush_core::Error> {
+    use std::io::Write;
+    if let Some((prompt, mut stderr)) = self.prompt.lock().unwrap().take() {
+      let _ = write!(stderr, "{prompt}").and_then(|()| stderr.flush());
+    }
     self.file.try_borrow_as_fd()
   }
 }

@@ -77,12 +77,23 @@ async function main() {
     let prepped = content;
     // Prepend set -- ... to pass file arguments.
     if (scriptArgs.length) prepped = `set -- ${scriptArgs.map(s => `'${s.replace(/'/g, "'\\''")}'`).join(" ")}\n${content}`;
+    // Ctrl-C ends the script, and BrushJS as bash: by SIGINT. The addon stops
+    // the text first, but not a loop of only built-ins (while :; do :; done).
+    // Without a listener, Node.js on macOS did not end (M1 in #20).
+    const end = () => {
+      process.off("SIGINT", interrupted);
+      if (process.platform === "win32") process.exit(130);
+      process.kill(process.pid, "SIGINT");
+    };
+    const interrupted = () => setTimeout(end, 500);
+    process.on("SIGINT", interrupted);
     const r = await brush.start(prepped, process.cwd(), Object.entries(process.env), [], [false, false, false]);
     const status = await r.done;
     if (typeof status === "string") {
       process.stderr.write(`brushjs: ${status}\n`);
       process.exit(1);
     }
+    if (status === -1) return end(); // stopped by Ctrl-C
     process.exit(status & 255); // 256 is added by exit and set -e
   }
 

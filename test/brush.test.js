@@ -220,13 +220,14 @@ test("file arguments are passed via set --", { skip }, () => {
 });
 
 // Runs brushjs in a terminal (the pty of Python, as Node.js has none), and
-// types each [text, what to wait for before the next one].
+// types each [text, what to wait for before the next one], after first is
+// shown. A signal that ended brushjs is at the end of the output.
 const TERMINAL = `
 import json, os, pty, select, sys, time
 steps = json.loads(sys.argv[1])
 pid, fd = pty.fork()
 if pid == 0:
-    os.execvp(sys.argv[2], sys.argv[2:])
+    os.execvp(sys.argv[3], sys.argv[3:])
 out = b""
 def wait(text):
     global out
@@ -240,14 +241,31 @@ def wait(text):
                 break
             seen += data
             out += data
-wait("brush$ ")
+wait(sys.argv[2])
 for keys, text in steps:
     os.write(fd, keys.encode())
     wait(text)
     time.sleep(0.2)
-os.kill(pid, 9)
-sys.stdout.buffer.write(out)
+end = time.time() + 3
+done = (0, 0)
+while time.time() < end and not done[0]:
+    done = os.waitpid(pid, os.WNOHANG)
+    time.sleep(0.05)
+if not done[0]:
+    os.kill(pid, 9)
+sys.stdout.buffer.write(out + (b"" if not done[0] else b"signal %d" % os.WTERMSIG(done[1])))
 `;
+
+function terminal(steps, first, ...args) {
+  const r = spawnSync("python3", ["-c", TERMINAL, JSON.stringify(steps), first, process.execPath, bin, ...args], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 50000,
+    env: { ...process.env, PWD: root, TERM: "dumb", XDG_CONFIG_HOME: join(root, "config"), XDG_STATE_HOME: join(root, "state") },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout;
+}
 
 test("Ctrl-C at read ends the line, also in a loop, with the status 130", { skip: skipRead, timeout: 60000 }, () => {
   // The echo of what is typed has no =N or @N: they are in two parts there.
@@ -258,16 +276,20 @@ test("Ctrl-C at read ends the line, also in a loop, with the status 130", { skip
     ["while read -p @''2 v || true; do :; done\n", "@2"], ["\x03", "$ "], ["echo =''$?,2\n", "=130,2"],
     ["(read -p @''3 v); echo =''late3\n", "@3"], ["\x03", "$ "], ["echo =''$?,3\n", "=130,3"],
     ["{ read -p @''4 v; echo =''late4 >&2; } | cat; echo =''late5\n", "@4"], ["\x03", "$ "], ["echo =''$?,4\n", "=130,4"],
-    ["read -rp@''5 v; echo =''$?,5,$v\n", "@5"], ["ok\n", "=0,5,ok"],
+    ["read -r v -p@''5; echo =''$?,5,$v\n", "@5"], ["ok\n", "=0,5,ok"],
+    ["read -p @''6 -t abc v; echo =''$?,6\n", "=1,6"], ["exit\n", "exit"],
   ];
-  const r = spawnSync("python3", ["-c", TERMINAL, JSON.stringify(steps), process.execPath, bin], {
-    cwd: root,
-    encoding: "utf8",
-    timeout: 50000,
-    env: { ...process.env, PWD: root, TERM: "dumb", XDG_CONFIG_HOME: join(root, "config"), XDG_STATE_HOME: join(root, "state") },
-  });
-  assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(r.stdout.match(/[=@](?:late)?\d+(?:,\w+)*/g), ["=0", "@1", "=130", "@2", "=130,2", "@3", "=130,3", "@4", "=130,4", "@5", "=0,5,ok"], r.stdout);
+  const out = terminal(steps, "brush$ ");
+  assert.deepEqual(out.match(/[=@](?:late)?\d+(?:,\w+)*/g), ["=0", "@1", "=130", "@2", "=130,2", "@3", "=130,3", "@4", "=130,4", "@5", "=0,5,ok", "=1,6"], out);
+});
+
+test("Ctrl-C ends a script file by SIGINT", { skip: skipRead, timeout: 60000 }, () => {
+  for (const line of ["read v", "sleep 5", "while :; do :; done", "(read v)"]) {
+    writeFileSync(join(root, "int.brush"), `echo @1\n${line}\necho =late\n`);
+    const out = terminal([["\x03", "=late"]], "@1", join(root, "int.brush"));
+    assert.match(out, /signal 2$/, line);
+    assert.doesNotMatch(out, /=late/, line);
+  }
 });
 
 test("read leaves the rest of the standard input to the next commands", { skip }, () => {
