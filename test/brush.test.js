@@ -240,7 +240,7 @@ def wait(text):
                 break
             seen += data
             out += data
-wait("$ ")
+wait("brush$ ")
 for keys, text in steps:
     os.write(fd, keys.encode())
     wait(text)
@@ -251,7 +251,9 @@ sys.stdout.buffer.write(out)
 
 test("Ctrl-C at read ends the line, also in a loop, with the status 130", { skip: skipRead, timeout: 60000 }, () => {
   // The echo of what is typed has no =N or @N: they are in two parts there.
+  // The first line shows that the REPL is ready.
   const steps = [
+    ["echo =''0\n", "=0"], ["", "$ "],
     ["read -p @''1 v; echo =''late1\n", "@1"], ["ab\x03", "$ "], ["echo =''$?\n", "=130"],
     ["while read -p @''2 v || true; do :; done\n", "@2"], ["\x03", "$ "], ["echo =''$?,2\n", "=130,2"],
     ["(read -p @''3 v); echo =''late3\n", "@3"], ["\x03", "$ "], ["echo =''$?,3\n", "=130,3"],
@@ -265,7 +267,7 @@ test("Ctrl-C at read ends the line, also in a loop, with the status 130", { skip
     env: { ...process.env, PWD: root, TERM: "dumb", XDG_CONFIG_HOME: join(root, "config"), XDG_STATE_HOME: join(root, "state") },
   });
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(r.stdout.match(/[=@](?:late)?\d+(?:,\w+)*/g), ["@1", "=130", "@2", "=130,2", "@3", "=130,3", "@4", "=130,4", "@5", "=0,5,ok"], r.stdout);
+  assert.deepEqual(r.stdout.match(/[=@](?:late)?\d+(?:,\w+)*/g), ["=0", "@1", "=130", "@2", "=130,2", "@3", "=130,3", "@4", "=130,4", "@5", "=0,5,ok"], r.stdout);
 });
 
 test("read leaves the rest of the standard input to the next commands", { skip }, () => {
