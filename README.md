@@ -40,6 +40,12 @@ Hello from bash!
 | `brushjs` | Start the interactive REPL |
 | `brushjs --version` or `-v` | Print the version |
 | `brushjs --help` or `-h` | Show usage |
+| `brushjs file [arg ...]` | Execute a script file (bash/brush mode) and exit |
+| `brushjs -e 'code'` | Execute JavaScript code and exit |
+
+Arguments after the file become `$1`, `$2`, etc. Exit status matches bash.
+
+The `-e` flag does not display the result (like Node.js's `-e`). Use `console.log()` for output. An empty string (`-e ''`) exits silently.
 
 ### Modes
 

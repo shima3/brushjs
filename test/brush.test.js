@@ -32,6 +32,12 @@ function start(...lines) {
   });
 }
 
+// Runs brushjs with arguments and stdin, for non-REPL tests.
+function spawnScript(...args) {
+  const opts = { encoding: "utf8", timeout: 20000, env: { ...process.env, PWD: root, XDG_CONFIG_HOME: join(root, "config"), XDG_STATE_HOME: join(root, "state") } };
+  return spawnSync(process.execPath, [bin, ...args], { cwd: root, ...opts });
+}
+
 // The lines that start with "=" of the output, without it.
 function run(...lines) {
   const r = start(...lines);
@@ -140,6 +146,116 @@ test("a script by its path runs once, without a message of the REPL", { skip }, 
   const r = start("./script.sh a");
   assert.match(r.stdout, /=a/);
   assert.doesNotMatch(r.stdout + r.stderr, /Invalid REPL keyword/);
+});
+
+// Tests for file execution and -e flag (n6: script execution feature)
+test("a file runs with brush.start, not REPL", { skip }, () => {
+  writeFileSync(join(root, "for.brush"), "for i in 1 2 3; do echo \"=$i\"; done\n");
+  const r = spawnScript(join(root, "for.brush"));
+  assert.equal(r.status, 0);
+  assert.doesNotMatch(r.stdout, /brush\$/);
+  assert.doesNotMatch(r.stdout, /\> /);
+  assert.match(r.stdout, /=1\n=2\n=3/);
+});
+
+test("file with function definition runs correctly", { skip }, () => {
+  writeFileSync(join(root, "func.brush"), "myfunc() { echo \"=hello\"; return 42; }\nmyfunc\necho \"=$?\"\n");
+  const r = spawnScript(join(root, "func.brush"));
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /=hello/);
+  assert.match(r.stdout, /=42/);
+});
+
+test("file with set -e stops on failure", { skip }, () => {
+  writeFileSync(join(root, "sete.brush"), "set -e\nfalse\necho \"=should not reach\"\n");
+  const r = spawnScript(join(root, "sete.brush"));
+  assert.equal(r.status, 1);
+  assert.doesNotMatch(r.stdout, /=should not reach/);
+});
+
+test("file exit status is correct", { skip }, () => {
+  writeFileSync(join(root, "exit.brush"), "false\n");
+  const r = spawnScript(join(root, "exit.brush"));
+  assert.equal(r.status, 1);
+
+  writeFileSync(join(root, "exit0.brush"), "true\n");
+  const r0 = spawnScript(join(root, "exit0.brush"));
+  assert.equal(r0.status, 0);
+
+  writeFileSync(join(root, "exit3.brush"), "exit 3\n");
+  const r3 = spawnScript(join(root, "exit3.brush"));
+  assert.equal(r3.status, 3);
+});
+
+test("$ and .help in file are commands, not mode switches", { skip }, () => {
+  writeFileSync(join(root, "dollar.brush"), "$\n");
+  const r = spawnScript(join(root, "dollar.brush"));
+  assert.match(r.stderr, /command not found/);
+
+  writeFileSync(join(root, "help.brush"), ".help\n");
+  const r2 = spawnScript(join(root, "help.brush"));
+  assert.match(r2.stderr, /command not found/);
+});
+
+test("file arguments are passed via set --", { skip }, () => {
+  writeFileSync(join(root, "args.brush"), "echo \"=$1\"\necho \"=$2\"\n");
+  const r = spawnScript(join(root, "args.brush"), "one", "two");
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /=one/);
+  assert.match(r.stdout, /=two/);
+
+  // Also those that look like options of brushjs, or have quotes.
+  const r2 = spawnScript(join(root, "args.brush"), "-e", "it's $HOME");
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.equal(r2.stdout, "=-e\n=it's $HOME\n");
+});
+
+test("-e runs JavaScript code", { skip }, () => {
+  const r = spawnScript("-e", "1 + 1");
+  assert.equal(r.status, 0);
+  assert.doesNotMatch(r.stdout, /2/);  // -e does not display result
+
+  const r2 = spawnScript("-e", "if (true) { console.log('ok'); }");
+  assert.equal(r2.status, 0);
+  assert.match(r2.stdout, /ok/);  // console.log output is expected
+
+  const r3 = spawnScript("-e", "throw new Error('boom')");
+  assert.equal(r3.status, 1);
+  assert.match(r3.stderr, /\[eval\]:1\n[^]*boom/); // with the line
+
+  // -e '' is like Node.js: silently exit 0, no REPL.
+  const r4 = spawnScript("-e", "");
+  assert.equal(r4.status, 0);
+  assert.equal(r4.stdout, "");
+  assert.equal(r4.stderr, "");
+});
+
+test("-e with setTimeout and Promise.reject", { skip }, () => {
+  const r = spawnScript("-e", "setTimeout(() => { process.exit(42); }, 10);");
+  assert.equal(r.status, 42);
+
+  const r2 = spawnScript("-e", "Promise.reject(new Error('async fail'));");
+  assert.equal(r2.status, 1);
+  assert.match(r2.stderr, /async fail/);
+});
+
+test("-e with require and brush", { skip }, () => {
+  const r = spawnScript("-e", "require('fs'); brush.set('x', 'hello'); console.log(brush.get('x'));");
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /hello/);
+});
+
+test("-e and file together shows usage", { skip }, () => {
+  writeFileSync(join(root, "file.brush"), "echo hi\n");
+  const r = spawnScript("-e", "1", join(root, "file.brush"));
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /usage/);
+});
+
+test("nonexistent file shows error", { skip }, () => {
+  const r = spawnScript("/tmp/does-not-exist.brush");
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /does-not-exist.brush/);
 });
 
 test(".help and .exit are commands in both modes, and only that", { skip }, () => {
