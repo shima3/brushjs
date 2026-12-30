@@ -116,7 +116,7 @@ tokio::task_local! {
 // The process that the future of run_text started last.
 static LAST_CHILD: AtomicI32 = AtomicI32::new(0);
 
-// Whether the text has started a process, not in the background.
+// Whether the text has started a process, or anything in the background.
 static STARTED: AtomicBool = AtomicBool::new(false);
 
 // The Stop of the text that runs, which `interrupt` wakes.
@@ -266,6 +266,10 @@ impl TaskSpawner for Spawner {
     F: Future + Send + 'static,
     F::Output: Send + 'static,
   {
+    // A read that waited for <(...) ends when Ctrl-C has ended what is in it.
+    if own_text() != 0 {
+      STARTED.store(true, Ordering::SeqCst);
+    }
     let runtime = tokio::runtime::Handle::current();
     let task = tokio::task::spawn_blocking(move || runtime.block_on(OWN_TEXT.scope((0, false), future)));
     TaskHandle::from_future(async move { task.await.map_err(|e| brush_core::ErrorKind::TaskError(Box::new(e)).into()) })

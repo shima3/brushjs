@@ -370,7 +370,7 @@ echo not-here
 });
 
 test("Ctrl-C ends a script file by SIGINT", { skip, timeout: 60000 }, () => {
-  for (const line of ["read v", "sleep 5", "while :; do :; done", "(read v)"]) {
+  for (const line of ["read v", "sleep 5", "while :; do :; done", "(read v)", "read v < <(sleep 5)", "mapfile v < <(sleep 5)"]) {
     writeFileSync(join(root, "int.brush"), `echo @1\n${line}\necho =late\n`);
     const out = terminal([["\x03", "=late"]], "@1", join(root, "int.brush"));
     assert.match(out, /signal 2$/, line);
