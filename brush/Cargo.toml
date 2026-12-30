@@ -14,7 +14,7 @@ brush-core = "=0.6.0"
 brush-parser = "=0.5.0"
 napi = { version = "3", default-features = false, features = ["napi4"] }
 napi-derive = "3"
-tokio = { version = "1.54.2", features = ["rt", "macros", "sync"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "sync", "time"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
