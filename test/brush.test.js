@@ -1,7 +1,7 @@
 // The interactive mode with the real brush addon, its lines piped in.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -375,6 +375,17 @@ test("Ctrl-C ends a script file by SIGINT", { skip, timeout: 60000 }, () => {
     const out = terminal([["\x03", "=late"]], "@1", join(root, "int.brush"));
     assert.match(out, /signal 2$/, line);
     assert.doesNotMatch(out, /=late/, line);
+  }
+});
+
+test("Ctrl-C in a built-in command that waits stops the redirection after it", { skip, timeout: 60000 }, () => {
+  const kept = join(root, "kept.txt");
+  for (const line of ["read v < <(sleep 5)", "mapfile v < <(sleep 5)", "sleep 5 & wait"]) {
+    writeFileSync(kept, "kept\n");
+    writeFileSync(join(root, "int.brush"), `echo @1\n${line}; echo late >'${kept}'\n`);
+    const out = terminal([["\x03", "=late"]], "@1", join(root, "int.brush"));
+    assert.match(out, /signal 2$/, line);
+    assert.equal(readFileSync(kept, "utf8"), "kept\n", line);
   }
 });
 

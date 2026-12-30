@@ -400,7 +400,9 @@ static BUILTINS: OnceLock<HashMap<String, Registration<Extensions>>> = OnceLock:
 // A built-in command, but for Ctrl-C: it does not start in a text that Ctrl-C
 // has stopped. run_text and Spawner look for Ctrl-C before each poll of brush.
 // A process that ends just after that look is reaped in the same poll, and
-// brush went on to the next command, which ran (M1 in #24).
+// brush went on to the next command, which ran (M1 in #24). Nor does brush go on
+// after a built-in command that Ctrl-C ended: an assignment or a redirection
+// that comes next is no command, and nothing else would stop it.
 // An error of the syntax in eval or a sourced file ends a shell of brush that is
 // not interactive; here, as in bash, only that command ends, with 2.
 // DECLARES is for export and the like, whose arguments brush expands as
@@ -434,7 +436,12 @@ impl<const DECLARES: bool> Builtin<Extensions> for Checked<DECLARES> {
     };
     // An exit after an error of the syntax is an exit.
     SYNTAX_ERROR.set(false);
-    let mut result = builtin.execute(context, self.0).await.map_err(InnerError)?;
+    let result = builtin.execute(context, self.0).await.map_err(InnerError);
+    // One that waited (read, mapfile, wait) may have ended by Ctrl-C.
+    if text_is_over() {
+      return never().await;
+    }
+    let mut result = result?;
     if matches!(name.as_str(), "eval" | "source" | ".") && result.is_exit() && SYNTAX_ERROR.take() {
       result.next_control_flow = brush_core::ExecutionControlFlow::Normal;
     }
@@ -1253,6 +1260,14 @@ mod sigint {
     if event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT {
       super::INTERRUPTED.store(true, Ordering::SeqCst);
       super::SIGINT_TEXT.store(super::TEXT.load(Ordering::SeqCst), Ordering::SeqCst);
+      // run_text may wait for something that Ctrl-C does not end, as a program
+      // in the background that is still starting. This thread may wait for the
+      // lock, unlike a handler of Unix.
+      if let Ok(running) = super::RUNNING.lock() {
+        if let Some(stop) = running.as_ref() {
+          stop.notify.notify_one();
+        }
+      }
     }
     0
   }
