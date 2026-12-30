@@ -1,0 +1,28 @@
+diff --git a/brush/src/lib.rs b/brush/src/lib.rs
+index daa5aad..1bf5b73 100644
+--- a/brush/src/lib.rs
++++ b/brush/src/lib.rs
+@@ -275,6 +275,7 @@ impl TaskSpawner for Spawner {
+           }
+           std::panic::resume_unwind(Box::new("Ctrl-C"));
+         }
++        if own != 0 { std::thread::sleep(std::time::Duration::from_millis(1)); }
+         future.as_mut().poll(cx)
+       })
+       .await
+@@ -1011,6 +1012,7 @@ async fn run_text(
+     if stop.stopped.load(Ordering::SeqCst) || ctrl_c() {
+       Poll::Ready(())
+     } else {
++      std::thread::sleep(std::time::Duration::from_millis(1));
+       Poll::Pending
+     }
+   });
+@@ -1070,6 +1072,7 @@ mod sigint {
+         return;
+       }
+     }
++    unsafe { libc::usleep(5000); }
+     super::INTERRUPTED.store(true, Ordering::SeqCst);
+     super::SIGINT_TEXT.store(super::TEXT.load(Ordering::SeqCst), Ordering::SeqCst);
+     // SAFETY: PREV is written only while this handler is not installed.
