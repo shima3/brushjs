@@ -290,8 +290,8 @@ impl TaskSpawner for Spawner {
       })
       .await
     });
-    let runtime = tokio::runtime::Handle::current();
-    let task = tokio::task::spawn_blocking(move || runtime.block_on(future));
+    let runtime = beside();
+    let task = runtime.spawn_blocking(move || runtime.block_on(future));
     TaskHandle::from_future(async move { task.await.map_err(|e| brush_core::ErrorKind::TaskError(Box::new(e)).into()) })
   }
 
@@ -632,6 +632,24 @@ const STACK: usize = 64 << 20;
 // in the background would keep $(...) from starting.
 const THREADS: usize = 1 << 15;
 
+// The runtime of what runs next to the shell (Spawner::spawn), made when it is
+// first needed. Its worker hears of the ends of its processes also while a
+// built-in command holds the thread of the shell. The shell keeps a runtime
+// with no worker: a worker would hear of the end of a command between the look
+// for Ctrl-C and the poll of brush, and the rest of the line would run more often.
+fn beside() -> &'static tokio::runtime::Runtime {
+  static BESIDE: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+  BESIDE.get_or_init(|| {
+    tokio::runtime::Builder::new_multi_thread()
+      .worker_threads(1)
+      .thread_stack_size(STACK)
+      .max_blocking_threads(THREADS)
+      .enable_all()
+      .build()
+      .expect("shljs-brush: a tokio runtime")
+  })
+}
+
 // The thread of the shell, started by the first call.
 fn jobs() -> &'static Mutex<tokio::sync::mpsc::UnboundedSender<Msg>> {
   JOBS.get_or_init(|| {
@@ -640,10 +658,7 @@ fn jobs() -> &'static Mutex<tokio::sync::mpsc::UnboundedSender<Msg>> {
       .name("shljs-brush".into())
       .stack_size(STACK)
       .spawn(move || {
-        // This thread runs the shell; the worker hears of the ends of
-        // processes also while a built-in command holds this one.
-        let rt = tokio::runtime::Builder::new_multi_thread()
-          .worker_threads(1)
+        let rt = tokio::runtime::Builder::new_current_thread()
           .thread_stack_size(STACK)
           .max_blocking_threads(THREADS)
           .enable_all()
