@@ -23,7 +23,9 @@ $lines = [ordered]@{
 if (!$Form) {
   # A process of its own for each form, as it leaves its console for the one of
   # BrushJS, and could not write here any more.
-  $BrushJS = (Resolve-Path $BrushJS).Path
+  # A \ before the closing quote is written twice, or it would escape the quote.
+  $BrushJS = (Resolve-Path $BrushJS).Path -replace '\\+$', '$0$0'
+  $Tools = $Tools -replace '\\+$', '$0$0'
   $root = Join-Path ([IO.Path]::GetTempPath()) "brushjs-windows-$PID"
   $jobs = foreach ($f in $lines.Keys) {
     $d = "$root\$f"

@@ -14,6 +14,7 @@ if (!old) {
 }
 const cases = readFileSync(join(here, "compare.txt"), "utf8").split(/\r?\n/).filter(Boolean);
 const root = mkdtempSync(join(tmpdir(), "brushjs-compare-"));
+const remove = () => rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 
 // Each version runs in a folder of the same name, as messages can have paths.
 function run(version, dir, i) {
@@ -40,7 +41,12 @@ function run(version, dir, i) {
 }
 
 const [a, b] = await Promise.all([run("a", old, 0), run("b", now, 0)]);
-for (const r of [a, b]) if (!r.includes("=> ")) { console.error("BrushJS does not run: " + r); process.exit(2); }
+for (const r of [a, b]) {
+  if (r.includes("=> ")) continue;
+  console.error("BrushJS does not run: " + r);
+  remove();
+  process.exit(2);
+}
 
 let next = 0, different = 0;
 await Promise.all(Array.from({ length: 4 }, async () => {
@@ -52,6 +58,6 @@ await Promise.all(Array.from({ length: 4 }, async () => {
     console.log(`${cases[i]}\n    old ${x}\n    new ${y}`);
   }
 }));
-rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+remove();
 console.log(`${cases.length} lines, ${different} different`);
 process.exit(different ? 1 : 0);
