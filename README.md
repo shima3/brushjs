@@ -26,7 +26,7 @@ Windows has no `ls`, `cat` or `grep`. [Git for Windows](https://gitforwindows.or
 export PATH="$PATH;C:/Program Files/Git/usr/bin"
 ```
 
-This lasts until BrushJS ends. To have it each time, write it in [the rc file](#the-rc-file), as JavaScript:
+This lasts until BrushJS ends. To have it each time, copy the standard rc file as [the rc file](#the-rc-file) says, and add this line of JavaScript:
 
 ```js
 process.env.PATH += ";C:/Program Files/Git/usr/bin";
