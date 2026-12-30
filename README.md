@@ -16,6 +16,24 @@ The same command updates it later. It also installs the brush addon (`@shima3/sh
 
 Without the addon, BrushJS runs in JavaScript mode only. With the addon, a line is sent to brush (bash) by default.
 
+### On Windows
+
+If PowerShell says that running scripts is disabled, type `npm.cmd` and `brushjs.cmd` in place of `npm` and `brushjs`.
+
+Windows has no `ls`, `cat` or `grep`. [Git for Windows](https://gitforwindows.org/) brings them, in a folder that is usually not in `PATH`. Add it at the prompt of BrushJS (`brush$ `), not in PowerShell:
+
+```bash
+export PATH="$PATH;C:/Program Files/Git/usr/bin"
+```
+
+This lasts until BrushJS ends. To have it each time, write it in [the rc file](#the-rc-file), as JavaScript:
+
+```js
+process.env.PATH += ";C:/Program Files/Git/usr/bin";
+```
+
+`dir` and the other commands of `cmd` itself run with `cmd /c dir`.
+
 ## Quick start
 
 ```bash

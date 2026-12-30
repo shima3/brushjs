@@ -182,9 +182,13 @@ export async function startRepl({ rc = true, brush = null } = {}) {
   // editor has it in raw mode, where Ctrl-C is only a character.
   const terminal = Boolean(process.stdin.isTTY && repl.terminal);
   let wasBlocking = true;
-  function lendTerminal() {
+  async function lendTerminal() {
     if (!terminal || exiting) return;
     repl.pause();
+    // Node.js stops the read a tick after pause(). On Windows, changing the
+    // mode before that starts a read in line mode, and when that one stops,
+    // the console puts the cursor back over what the command has written.
+    if (process.platform === "win32") await new Promise(setImmediate);
     process.stdin.setRawMode(false);
     // Node.js reads it without blocking; a command such as cat cannot.
     wasBlocking = currentBrush.stdinBlocking?.(true) ?? true;
@@ -250,7 +254,7 @@ export async function startRepl({ rc = true, brush = null } = {}) {
       // Wait for brush command to complete before showing prompt.
       try {
         running = { timer: null, stuck: false };
-        lendTerminal();
+        await lendTerminal();
         exitCode = await runBrushLine(line, currentBrush);
       } catch (e) {
         process.stderr.write(`brushjs: brushroom: ${e.message}\n`);
