@@ -1,6 +1,6 @@
 {
   "name": "@shima3/shljs-brush",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "brushroom of ShlJS: brush, a bash-compatible shell, in a Node.js addon",
   "repository": {
     "type": "git",
@@ -14,10 +14,10 @@
     "README.md"
   ],
   "optionalDependencies": {
-    "@shima3/shljs-brush-darwin-arm64": "0.1.4",
-    "@shima3/shljs-brush-linux-x64-gnu": "0.1.4",
-    "@shima3/shljs-brush-linux-arm64-gnu": "0.1.4",
-    "@shima3/shljs-brush-win32-x64-msvc": "0.1.4"
+    "@shima3/shljs-brush-darwin-arm64": "0.1.5",
+    "@shima3/shljs-brush-linux-x64-gnu": "0.1.5",
+    "@shima3/shljs-brush-linux-arm64-gnu": "0.1.5",
+    "@shima3/shljs-brush-win32-x64-msvc": "0.1.5"
   },
   "publishConfig": {
     "access": "public"

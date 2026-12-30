@@ -9,14 +9,14 @@
 // write its variables between the runs (brush.NAME, 5.54 stage 2): they
 // wait for the thread, which is idle then, as ShlJS sees to.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::task::Poll;
 
 use brush_builtins::{BuiltinSet, ShellBuilderExt};
-use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, Registration, UsageError};
+use brush_core::builtins::{Builtin, ContentOptions, ContentType, DeclarationRole, Invocation, ParseArgs, Registration, UsageError};
 use brush_core::extensions::{DefaultErrorFormatter, DefaultProcessLauncher, DefaultTaskSpawner, ErrorFormatter, ProcessLauncher, ShellExtensions, ShellExtensionsImpl, TaskSpawner};
 use brush_core::processes::{ChildProcess, LaunchRequest};
 use brush_core::tasks::TaskHandle;
@@ -116,6 +116,9 @@ tokio::task_local! {
 // The process that the future of run_text started last.
 static LAST_CHILD: AtomicI32 = AtomicI32::new(0);
 
+// Whether the text has started a process, not in the background.
+static STARTED: AtomicBool = AtomicBool::new(false);
+
 // The Stop of the text that runs, which `interrupt` wakes.
 static RUNNING: Mutex<Option<Arc<Stop>>> = Mutex::new(None);
 
@@ -135,12 +138,19 @@ type Shell = brush_core::Shell<Extensions>;
 // starts has ended by then, and brush would go on to the next command at
 // once, before run_text or Spawner looks for Ctrl-C (M1 in #20). No budget of tokio is
 // left after this, so the first look at the command only wakes the run again.
+// After Ctrl-C, no command starts: see Checked.
 #[derive(Clone, Default)]
 struct Launcher(DefaultProcessLauncher);
 
 impl ProcessLauncher for Launcher {
   fn spawn(&self, request: LaunchRequest) -> std::io::Result<ChildProcess> {
+    if text_is_over() {
+      return Ok(ChildProcess::from_future(never()));
+    }
     let child = self.0.spawn(request);
+    if own_text() != 0 {
+      STARTED.store(true, Ordering::SeqCst);
+    }
     if OWN_TEXT.try_with(|(_, main)| *main).unwrap_or(false) {
       let pid = child.as_ref().ok().and_then(ChildProcess::pid);
       LAST_CHILD.store(pid.unwrap_or(0), Ordering::SeqCst);
@@ -158,6 +168,31 @@ impl ProcessLauncher for Launcher {
   fn exec(&self, request: LaunchRequest) -> std::io::Error {
     self.0.exec(request)
   }
+}
+
+// The number of the text that the future that runs belongs to (OWN_TEXT).
+fn own_text() -> u64 {
+  OWN_TEXT.try_with(|(n, _)| *n).unwrap_or(0)
+}
+
+// Whether what runs belongs to a text that is over, or that Ctrl-C has
+// stopped after it started a process: a loop of built-in commands alone
+// (while :; do :; done) still ends by a second Ctrl-C, as ShlJS tells the user.
+// False for what runs in the background. TEXT is looked at last, as run_job
+// changes it before it clears the others.
+fn text_is_over() -> bool {
+  let own = own_text();
+  own != 0 && (STARTED.load(Ordering::SeqCst) && INTERRUPTED.load(Ordering::SeqCst) || own != TEXT.load(Ordering::SeqCst))
+}
+
+// Does not end, but wakes the run, so that run_text or Spawner looks for
+// Ctrl-C, and drops it.
+async fn never<T>() -> T {
+  std::future::poll_fn(|cx| {
+    cx.waker().wake_by_ref();
+    Poll::Pending
+  })
+  .await
 }
 
 // Whether Ctrl-C was pressed while the text runs. The flag may not be set
@@ -227,7 +262,7 @@ impl TaskSpawner for Spawner {
     F: Future + Send + 'static,
     F::Output: Send + Sync + 'static,
   {
-    let own = OWN_TEXT.try_with(|(n, _)| *n).unwrap_or(0);
+    let own = own_text();
     self.0.spawn_blocking(OWN_TEXT.scope((own, false), async move {
       let mut future = std::pin::pin!(future);
       std::future::poll_fn(|cx| {
@@ -293,6 +328,93 @@ fn watch_exit(shell: &mut Shell) {
   }
 }
 
+// An error of a built-in command that Read or Checked runs. It has the name of the
+// command already, which brush puts before that of Read or Checked again.
+#[derive(Debug)]
+struct InnerError(brush_core::Error);
+
+impl std::fmt::Display for InnerError {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self.0.kind() {
+      brush_core::ErrorKind::BuiltinError(e, _) => e.fmt(f),
+      _ => self.0.fmt(f),
+    }
+  }
+}
+
+impl std::error::Error for InnerError {}
+
+impl From<&InnerError> for brush_core::ExecutionExitCode {
+  fn from(e: &InnerError) -> Self {
+    Self::from(&e.0)
+  }
+}
+
+impl brush_core::BuiltinError for InnerError {
+  fn as_io_error(&self) -> Option<&std::io::Error> {
+    self.0.as_io_error()
+  }
+}
+
+// The built-in commands, by name, which Checked runs.
+static BUILTINS: OnceLock<HashMap<String, Registration<Extensions>>> = OnceLock::new();
+
+// A built-in command, but for Ctrl-C: it does not start in a text that Ctrl-C
+// has stopped. run_text and Spawner look for Ctrl-C before each poll of brush.
+// A process that ends just after that look is reaped in the same poll, and
+// brush went on to the next command, which ran (M1 in #24).
+// DECLARES is for export and the like, whose arguments brush expands as
+// assignments.
+struct Checked<const DECLARES: bool>(Vec<CommandArg>);
+
+impl<const DECLARES: bool> ParseArgs for Checked<DECLARES> {
+  const DECLARATION_ROLE: DeclarationRole = if DECLARES { DeclarationRole::Utility } else { DeclarationRole::None };
+
+  fn content(name: &str, content_type: ContentType, options: &ContentOptions) -> std::result::Result<String, brush_core::Error> {
+    BUILTINS.get().and_then(|b| b.get(name)).map_or_else(|| Ok(String::new()), |b| b.content(name, content_type, options))
+  }
+
+  fn parse(invocation: Invocation<'_>) -> std::result::Result<Self, UsageError> {
+    let mut args = vec![CommandArg::from(invocation.name())];
+    args.extend(invocation.into_args());
+    Ok(Self(args))
+  }
+}
+
+impl<const DECLARES: bool> Builtin<Extensions> for Checked<DECLARES> {
+  type Error = InnerError;
+
+  async fn execute(self, context: ExecutionContext<'_, Extensions>) -> std::result::Result<ExecutionResult, Self::Error> {
+    if text_is_over() {
+      return never().await;
+    }
+    let name = self.0.first().map(ToString::to_string).unwrap_or_default();
+    let Some(builtin) = BUILTINS.get().and_then(|b| b.get(&name)) else {
+      return Ok(ExecutionResult::success());
+    };
+    builtin.execute(context, self.0).await.map_err(InnerError)
+  }
+}
+
+// Puts Checked in the place of every built-in command, also of Exit and Read.
+fn watch_builtins(shell: &mut Shell) {
+  let all: HashMap<_, _> = shell.builtins().iter().map(|(n, b)| (n.to_string(), b.clone())).collect();
+  if BUILTINS.set(all).is_err() {
+    return;
+  }
+  for (name, builtin) in BUILTINS.get().into_iter().flatten() {
+    let mut ours = match builtin.declaration_role() {
+      DeclarationRole::Utility => Registration::of::<Checked<true>>(),
+      _ => Registration::of::<Checked<false>>(),
+    };
+    if builtin.is_special() {
+      ours = ours.special();
+    }
+    ours.set_enabled(builtin.is_enabled());
+    shell.builtins_mut().register(name, ours);
+  }
+}
+
 // The read of brush, which Read runs.
 #[cfg(unix)]
 static BRUSH_READ: OnceLock<Registration<Extensions>> = OnceLock::new();
@@ -319,40 +441,9 @@ impl ParseArgs for Read {
   }
 }
 
-// An error of the read of brush, which has the name of the command already:
-// brush puts it before that of Read again.
-#[cfg(unix)]
-#[derive(Debug)]
-struct ReadError(brush_core::Error);
-
-#[cfg(unix)]
-impl std::fmt::Display for ReadError {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    let text = self.0.to_string();
-    f.write_str(text.strip_prefix("read: ").unwrap_or(&text))
-  }
-}
-
-#[cfg(unix)]
-impl std::error::Error for ReadError {}
-
-#[cfg(unix)]
-impl From<&ReadError> for brush_core::ExecutionExitCode {
-  fn from(e: &ReadError) -> Self {
-    Self::from(&e.0)
-  }
-}
-
-#[cfg(unix)]
-impl brush_core::BuiltinError for ReadError {
-  fn as_io_error(&self) -> Option<&std::io::Error> {
-    self.0.as_io_error()
-  }
-}
-
 #[cfg(unix)]
 impl Builtin<Extensions> for Read {
-  type Error = ReadError;
+  type Error = InnerError;
 
   async fn execute(self, mut context: ExecutionContext<'_, Extensions>) -> std::result::Result<ExecutionResult, Self::Error> {
     let Some(read) = BRUSH_READ.get() else {
@@ -365,7 +456,7 @@ impl Builtin<Extensions> for Read {
       let keys = Keys { file, pressed: pressed.clone(), prompt: Arc::new(Mutex::new(prompt)) };
       context.params.set_fd(fd, brush_core::openfiles::OpenFile::Stream(Box::new(keys)));
     }
-    let result = read.execute(context, self.0).await.map_err(ReadError)?;
+    let result = read.execute(context, self.0).await.map_err(InnerError)?;
     if !pressed.load(Ordering::SeqCst) {
       return Ok(result);
     }
@@ -529,6 +620,7 @@ fn jobs() -> &'static Mutex<tokio::sync::mpsc::UnboundedSender<Msg>> {
           watch_exit(&mut shell);
           #[cfg(unix)]
           watch_read(&mut shell);
+          watch_builtins(&mut shell);
           if let Some(stdin) = unbuffered_stdin() {
             shell.open_files_mut().set_fd(0, stdin);
           }
@@ -829,6 +921,7 @@ async fn run_job(
   INTERRUPTED.store(false, Ordering::SeqCst);
   // A child of the text before may not be reaped yet: it is told of here.
   LAST_CHILD.store(0, Ordering::SeqCst);
+  STARTED.store(false, Ordering::SeqCst);
   sigint::child_ended_by_it();
   // Only the text just before can have a SIGINT that is still to be heard of.
   if SIGINT_TEXT.load(Ordering::SeqCst) + 1 != number {
