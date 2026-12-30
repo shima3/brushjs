@@ -296,11 +296,11 @@ test("Ctrl-C ends a command that is starting, and the rest of $(...) and of a pi
     ["x=$(echo @''3 >&2; sleep 9; echo =''late3 >&2); echo =''late3\n", "@3"], ["\x03", "$ "], ["echo =''$?,3\n", "=130,3"],
     ["{ echo @''4 >&2; sleep 9; echo =''late4 >&2; } | cat; echo =''late4\n", "@4"], ["\x03", "$ "], ["echo =''$?,4\n", "=130,4"],
     // What runs in the background is not ended, and there is no error of it.
-    ["{ sleep 1; echo =''5 >&2; } | cat & sleep 9; echo =''late5\n", ""], ["\x03", "=5"], ["echo =''$?,5\n", "=130,5"],
+    ["{ sleep 1; echo =''5 >&2; } | cat & echo @''5; sleep 9; echo =''late5\n", "@5"], ["\x03", "=5"], ["echo =''$?,5\n", "=130,5"],
     ["exit\n", "exit"],
   ];
   const out = terminal(steps, "brush$ ");
-  assert.deepEqual(out.match(/[=@](?:late)?\d+(?:,\w+)*/g), ["=0", "=130,1", "=130,2", "@3", "=130,3", "@4", "=130,4", "=5", "=130,5"], out);
+  assert.deepEqual(out.match(/[=@](?:late)?\d+(?:,\w+)*/g), ["=0", "=130,1", "=130,2", "@3", "=130,3", "@4", "=130,4", "@5", "=5", "=130,5"], out);
   assert.doesNotMatch(out, /panick|error/, out);
 });
 
