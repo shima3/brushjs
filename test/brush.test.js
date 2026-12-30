@@ -1,8 +1,7 @@
 // The interactive mode with the real brush addon, its lines piped in.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { createRequire } from "node:module";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,15 +16,6 @@ try {
   skip = "no brush addon";
 }
 if (process.platform === "win32") skip = "the paths are of Unix";
-
-// Up to 0.1.3 of the addon, a command that was starting could miss Ctrl-C, and
-// the rest of $(...) ran. The addon that npm run build-brush makes is used
-// first, and is newer.
-let skipStarting = skip;
-if (!skip && !existsSync(new URL("../brush/target/release", import.meta.url))) {
-  const { version } = createRequire(import.meta.url)("@shima3/shljs-brush/package.json");
-  if (["0.1.1", "0.1.2", "0.1.3"].includes(version)) skipStarting = "the addon is older than 0.1.4";
-}
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "brushjs-test-")));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -287,7 +277,7 @@ test("Ctrl-C at read ends the line, also in a loop, with the status 130", { skip
   assert.deepEqual(out.match(/[=@](?:late)?\d+(?:,\w+)*/g), ["=0", "@1", "=130", "@2", "=130,2", "@3", "=130,3", "@4", "=130,4", "@5", "=0,5,ok", "=1,6"], out);
 });
 
-test("Ctrl-C ends a command that is starting, and the rest of $(...) and of a pipeline", { skip: skipStarting, timeout: 60000 }, () => {
+test("Ctrl-C ends a command that is starting, and the rest of $(...) and of a pipeline", { skip, timeout: 60000 }, () => {
   const steps = [
     ["echo =''0\n", "=0"], ["", "$ "],
     // The signal of kill is there before sleep starts.
@@ -304,7 +294,7 @@ test("Ctrl-C ends a command that is starting, and the rest of $(...) and of a pi
   assert.doesNotMatch(out, /panick|error/, out);
 });
 
-test("a command in $(...) or a pipeline that ends itself by SIGINT is no Ctrl-C", { skip: skipStarting }, () => {
+test("a command in $(...) or a pipeline that ends itself by SIGINT is no Ctrl-C", { skip }, () => {
   writeFileSync(join(root, "self.brush"), `int() { sh -c 'kill -INT $$'; }
 sh -c 'kill -INT $$' | cat; echo "1 \${PIPESTATUS[*]}"
 x=$(int; echo "2 $?"); echo "$x"
