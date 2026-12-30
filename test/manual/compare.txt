@@ -1,0 +1,89 @@
+cd /no/such
+cd a b c
+shift 99
+let 1/0
+let "a=3" a+=2; echo $a
+printf "%d %s\n" x y
+test 1 -eq a
+[ 1 -eq 1
+[ -f /etc/passwd ]
+declare -A m=([a]="x  y" [b]=2); declare -p m
+declare -a l=(1 "2 3" 4); echo "${#l[@]} ${l[1]}"
+typeset -i n=3+4; echo $n
+readonly R=1; R=2
+readonly R=3
+export 1x=3
+unset R
+alias zz="echo hi"; alias zz; unalias zz; unalias zz
+source /no/such
+. /no/such
+eval "echo a; false"
+getopts ab: o -b; echo $o
+printf -v pv "%05d" 42; echo $pv
+mapfile -t q < <(printf "a\nb\n"); echo ${#q[@]}
+readarray -t q <<<"z"; echo $q
+read x <<<"a b"; echo "$x"
+read -r x y <<<"a b c"; echo "$y"
+read -u 9 x
+read --bad x
+kill -l 2
+kill -0 99999999
+kill
+wait 99999999
+wait -n
+trap "echo T" EXIT; trap -p EXIT; trap - EXIT
+trap x NOSIG
+umask 022; umask
+umask 999
+hash nosuch
+type nosuch
+type -a echo
+command -v echo cd ls
+command nosuch
+builtin nosuch
+builtin cd /; pwd; cd /tmp
+set -o nosuch
+shopt nosuch
+shopt -s extglob; shopt extglob
+pushd /; popd; dirs; popd
+bg
+fg
+jobs
+fg %9
+enable nosuch
+enable -n test; type test; enable test
+f() { local a=$1 b=("x y" z); echo "$a ${b[0]}"; }; f "p q"
+local x=1
+return 3
+g() { return 7; }; g
+for i in 1 2 3; do [ $i = 2 ] && continue; echo $i; done
+for i in 1 2; do for j in 1 2; do break 2; done; done; echo $i$j
+(exec nosuch)
+(exec echo ex)
+echo a | { read v; echo "<$v>"; }
+(exit 9)
+v=1 eval "echo \$v"; echo "[$v]"
+X=5 export Y=6; echo "$X$Y"
+echo a >/dev/full
+printf a >/dev/full
+export e="$(false)"; echo $?
+n=export; $n Q="a b"; echo "$Q"
+command export Q2=~ ; echo $Q2
+\export Q3="a  b"; echo "$Q3"
+ulimit -n
+times >/dev/null
+caller
+compgen -b
+compgen -A enabled | wc -l
+complete -W "a b" foo; complete -p foo
+time :  2>/dev/null
+( set -e; false; echo no ); echo $?; ( set -u; echo $nosuch; echo after ); echo $?
+trap 'echo bye' EXIT
+sleep 0 & wait; echo $!  >/dev/null; false || exit 6
+eval "("; echo "$?"
+echo "(" >bad.sh; . ./bad.sh; echo "$?"
+read v < <(printf "a b\n"); echo "$v"
+while read v; do echo "<$v>"; done < <(printf "a\nb\n")
+(sleep 0.2; echo x >made) & read v < <(sleep 0.6; cat made); echo "$v"
+f() { [ $1 = 0 ] || f $(($1 - 1)); }; f 500; echo "$?"
+g() { [ $1 = 0 ] || eval "g $(($1 - 1))"; }; g 100; echo "$?"
