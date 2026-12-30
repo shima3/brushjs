@@ -1140,7 +1140,10 @@ mod sigint {
     // SAFETY: these functions may be called in a handler; PID is written only
     // while this one is not installed.
     unsafe {
-      if libc::getpid() != *std::ptr::addr_of!(PID) {
+      // On macOS, getpid sometimes still gives the ID of the parent just after
+      // fork, so the parent of the child is looked at too.
+      let own = *std::ptr::addr_of!(PID);
+      if libc::getpid() != own || libc::getppid() == own {
         libc::signal(libc::SIGINT, libc::SIG_DFL);
         libc::raise(libc::SIGINT);
         return;
