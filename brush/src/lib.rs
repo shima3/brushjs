@@ -233,7 +233,10 @@ fn ctrl_c() -> bool {
 // runs in the background goes on. What brush starts next to the caller (&,
 // <(...), >(...)) gets a thread too: a built-in command that waits for its input
 // (read, mapfile) holds its thread, and in the same thread, what writes to it
-// never ran (read v < <(echo a)).
+// never ran (read v < <(echo a)). Ctrl-C ends what is in <(...) and >(...), as
+// far as it is not in a thread of its own: such a read waits for its end, and
+// looks for nothing else. brush does not say what it starts, but the type of the
+// future has the name of the function that made it.
 #[derive(Clone, Default)]
 struct Spawner(DefaultTaskSpawner);
 
@@ -266,12 +269,29 @@ impl TaskSpawner for Spawner {
     F: Future + Send + 'static,
     F::Output: Send + 'static,
   {
+    let own = own_text();
     // A read that waited for <(...) ends when Ctrl-C has ended what is in it.
-    if own_text() != 0 {
+    if own != 0 {
       STARTED.store(true, Ordering::SeqCst);
     }
+    let substitution = own != 0 && std::any::type_name::<F>().contains("setup_process_substitution");
+    let future = OWN_TEXT.scope((0, false), async move {
+      if !substitution {
+        return future.await;
+      }
+      let mut future = std::pin::pin!(future);
+      let mut look = tokio::time::interval(std::time::Duration::from_millis(50));
+      std::future::poll_fn(|cx| {
+        while look.poll_tick(cx).is_ready() {}
+        if own == TEXT.load(Ordering::SeqCst) && ctrl_c() {
+          std::panic::resume_unwind(Box::new("Ctrl-C"));
+        }
+        future.as_mut().poll(cx)
+      })
+      .await
+    });
     let runtime = tokio::runtime::Handle::current();
-    let task = tokio::task::spawn_blocking(move || runtime.block_on(OWN_TEXT.scope((0, false), future)));
+    let task = tokio::task::spawn_blocking(move || runtime.block_on(future));
     TaskHandle::from_future(async move { task.await.map_err(|e| brush_core::ErrorKind::TaskError(Box::new(e)).into()) })
   }
 
