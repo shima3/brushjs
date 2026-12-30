@@ -46,7 +46,7 @@ Known on 2026-12-30: `rest ran` still comes now and then, on macOS once in some 
 
 ## wide-gap.patch: make the faults come more often
 
-It makes the time between the look for Ctrl-C and the next step of brush 1 ms longer, and the handler of SIGINT 5 ms late. Use it in a copy of the repository, and never commit the result:
+It makes the time between the look for Ctrl-C and the next step of brush 1 ms longer, and the handler of SIGINT 5 ms late. Use it in a copy of the repository, and never commit the result. The copy has the last commit, not the changes that are not committed yet:
 
 ```bash
 git worktree add --detach ../brushjs-wide
@@ -56,7 +56,7 @@ git worktree add --detach ../brushjs-wide
 cd ../brushjs-wide && npm ci && git apply test/manual/wide-gap.patch && npm run build-brush && python3 test/manual/signals.py
 ```
 
-With it, `rest ran` is expected: on M1 about 1 in 20 for `assign` and `redirect`, and 1 in some hundred for `plain` and `subst`. A change that mends the limits in #25 should bring these to 0. When the patch does not apply any more, put its three lines in by hand.
+With it, `rest ran` is expected: on M1 about 1 in 20 for `assign` and `redirect`, and 1 in some hundred for `plain` and `subst`. On S9u (Linux) it was about 1 in 10 for `subst` and `pipe`, and 0 for the others. A change that mends the limits in #25 should bring these to 0. When the patch does not apply any more, put its three lines in by hand.
 
 ## fork-getpid.c: the ID of a child just after fork
 
