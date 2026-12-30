@@ -1,6 +1,15 @@
 # Tests by hand
 
-`npm test` does not run these. They look for faults that come once in some hundred or thousand times, so they take a minute, and a run without a fault does not prove that there is none. Run them after a change of `brush/`, or of the version of brush. They need Linux or macOS, and Python 3.9 or later.
+`npm test` does not run these. Most look for faults that come once in some hundred or thousand times, so they take a minute, and a run without a fault does not prove that there is none. Run them after a change of `brush/`, or of the version of brush.
+
+| File | Where | What for |
+|---|---|---|
+| `signals.py` | Linux, macOS; Python 3.9 or later | Ctrl-C and Ctrl-Z again and again |
+| `windows.ps1` | Windows | Ctrl-C again and again |
+| `compare.mjs` | all | what the built-in commands write, in two versions |
+| `wide-gap.patch` | Linux, macOS | makes the faults of Ctrl-C come more often |
+| `fork-getpid.c` | macOS | the ID of a child just after fork |
+| `parent-getpid.c` | Linux | gives a child the ID that macOS gives it |
 
 ## signals.py: Ctrl-C and Ctrl-Z again and again
 
@@ -12,7 +21,7 @@ npm run build-brush
 python3 test/manual/signals.py
 ```
 
-It runs six BrushJS at the same time, each with one form of line, for 50 seconds, and counts what came of it. The exit status is 0 when all are `ok`. The programs have a home folder of their own, not the one of the user.
+It runs seven BrushJS at the same time, each with one form of line, for 50 seconds, and counts what came of it. The exit status is 0 when all are `ok`. The programs have a home folder of their own, not the one of the user.
 
 | Form | The line | After Ctrl-C |
 |---|---|---|
@@ -21,6 +30,7 @@ It runs six BrushJS at the same time, each with one form of line, for 50 seconds
 | `pipe` | `{ sleep 5; echo ...; } \| cat` | no output |
 | `assign` | `sleep 5; late=...` | the variable is not set |
 | `redirect` | `sleep 5; > file` | there is no file |
+| `read` | `read v < <(sleep 5); late=...` | the variable is not set |
 | `stop` | `sleep 1; echo ...` | Ctrl-Z stops it, `fg` goes on |
 
 | Result | What happened |
@@ -42,7 +52,36 @@ python3 test/manual/signals.py --shljs ../shljs
 
 `--brushjs DIR` takes another clone, to compare two versions. Do so at the same load, as the load changes the counts.
 
-Known on 2026-12-30: `rest ran` still comes now and then, on macOS once in some thousand times (the limits in #25). A Ctrl-Z in the first moments of a command can be lost, so `stop` waits before it presses the key.
+Known on 2026-12-30: `rest ran` still comes now and then, on macOS once in some thousand times (the limits in #25). A Ctrl-Z in the first moments of a command can be lost, so `stop` waits before it presses the key. `read` gives `rest ran` nearly every time: after a built-in command that waited, one assignment or redirection still runs, but no command.
+
+## windows.ps1: Ctrl-C in a console of Windows
+
+`npm test` skips the tests of the addon on Windows. In a clone with a built addon, or with that of npm (`npm ci`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File test\manual\windows.ps1
+```
+
+It starts six BrushJS, each in a hidden console of its own and with a home folder of its own, types lines for 45 seconds, and presses Ctrl-C at 0 to 120 ms after the line has begun to wait. The results have the names of `signals.py`, and `slowest` is the longest time from Ctrl-C to the next line. `-Seconds 120` runs it longer, `-BrushJS DIR` takes another clone, and `-Tools DIR` is the folder of `sleep` and `cat` (default: that of Git for Windows).
+
+| Form | The line |
+|---|---|
+| `plain` | `sleep 5; echo >late` |
+| `subst` | `x=$(sleep 5; echo >late)` |
+| `pipe` | `{ sleep 5; echo >late; } \| cat` |
+| `read` | `read v < <(sleep 5); echo >late` |
+| `wait` | `sleep 5 & wait; echo >late` |
+| `loop` | `true.exe; while :; do :; done; echo >late` |
+
+Known on 2026-12-31: `read` gives `rest ran` every time (the file is made, but `echo` does not run), as in `signals.py`. `wait` gives that too, and `Ctrl-C lost` and `wrong status`, when Ctrl-C comes while the `sleep` in the background starts, also with version 0.1.4 of the addon.
+
+## compare.mjs: the built-in commands of two versions
+
+```bash
+node test/manual/compare.mjs ../brushjs-old
+```
+
+It runs each line of `compare.txt` as a script in the BrushJS of that folder and in this one, and shows those whose output, errors or status differ. The exit status is 0 when none does. A difference is not a fault by itself: a change may have meant it. A second folder takes the place of this one. The old one needs an addon: for the last version on npm, `npm ci` in a clone. On Windows, add the `usr\bin` of Git for Windows to `PATH` first, as some lines use `sleep` and `cat`.
 
 ## wide-gap.patch: make the faults come more often
 
@@ -64,4 +103,16 @@ It shows the cause of #26 without the addon: on macOS, `getpid()` in a signal ha
 
 ```bash
 cc test/manual/fork-getpid.c -o /tmp/fork-getpid && /tmp/fork-getpid
+```
+
+## parent-getpid.c: the same on Linux
+
+With it, `getpid()` gives the ID of the parent in every child until it runs a program. Without the change of #26, `ended` comes often in ShlJS:
+
+```bash
+cc -shared -fPIC test/manual/parent-getpid.c -o /tmp/parent-getpid.so
+```
+
+```bash
+LD_PRELOAD=/tmp/parent-getpid.so python3 test/manual/signals.py --shljs ../shljs plain subst
 ```
