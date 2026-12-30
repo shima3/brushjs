@@ -52,7 +52,7 @@ python3 test/manual/signals.py --shljs ../shljs
 
 `--brushjs DIR` takes another clone, to compare two versions. Do so at the same load, as the load changes the counts.
 
-Known on 2026-12-30: `rest ran` still comes now and then, on macOS once in some thousand times (the limits in #25). A Ctrl-Z in the first moments of a command can be lost, so `stop` waits before it presses the key. `read` gives `rest ran` nearly every time: after a built-in command that waited, one assignment or redirection still runs, but no command.
+Known on 2026-12-30: `rest ran` still comes now and then, on macOS once in some thousand times (the limits in #25). A Ctrl-Z in the first moments of a command can be lost, so `stop` waits before it presses the key. With version 0.1.4 of the addon, `read` gives `Ctrl-C lost`.
 
 ## windows.ps1: Ctrl-C in a console of Windows
 
@@ -73,7 +73,7 @@ It starts six BrushJS, each in a hidden console of its own and with a home folde
 | `wait` | `sleep 5 & wait; echo >late` |
 | `loop` | `true.exe; while :; do :; done; echo >late` |
 
-Known on 2026-12-31: `read` gives `rest ran` every time (the file is made, but `echo` does not run), as in `signals.py`. `wait` gives that too, and `Ctrl-C lost` and `wrong status`, when Ctrl-C comes while the `sleep` in the background starts, also with version 0.1.4 of the addon.
+With version 0.1.4 of the addon, `wait` gives `Ctrl-C lost`, `wrong status` and `rest ran`: Ctrl-C was lost while the `sleep` in the background started ([#30](https://github.com/shima3/brushjs/pull/30)).
 
 ## compare.mjs: the built-in commands of two versions
 
