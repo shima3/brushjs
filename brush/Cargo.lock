@@ -1544,7 +1544,7 @@ dependencies = [
 
 [[package]]
 name = "shljs-brush"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "brush-builtins",
  "brush-core",

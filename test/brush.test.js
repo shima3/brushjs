@@ -308,6 +308,24 @@ int | cat; echo "3 \${PIPESTATUS[*]}"
   assert.equal(r.stdout, "1 130 0\n2 130\n3 130 0\n4 130\n", r.stderr);
 });
 
+test("the built-in commands, which the addon runs in its own, are as those of brush", { skip }, () => {
+  writeFileSync(join(root, "builtins.brush"), `export X=$(echo "a  b") Y="c d"; echo "$X|$Y"
+f() { local v=$1 w=$(echo "x  y"); echo "$v|$w"; return 3; }; f k; echo $?
+readonly RO=1; declare RO=2; echo $?
+builtin echo one; command echo two; type -t echo; (exit 4); echo $?
+enable -n test; type -t test; enable test; type -t test
+exit 5
+`);
+  const r = spawnSync(process.execPath, [bin, join(root, "builtins.brush")], {
+    cwd: root, encoding: "utf8", timeout: 20000,
+    env: { ...process.env, XDG_CONFIG_HOME: join(root, "config"), XDG_STATE_HOME: join(root, "state") },
+  });
+  assert.equal(r.stdout, "a  b|c d\nk|x  y\n3\n1\none\ntwo\nbuiltin\n4\nfile\nbuiltin\n", r.stderr);
+  assert.match(r.stderr, /declare: /);
+  assert.doesNotMatch(r.stderr, /declare: declare:/);
+  assert.equal(r.status, 5);
+});
+
 test("Ctrl-C ends a script file by SIGINT", { skip, timeout: 60000 }, () => {
   for (const line of ["read v", "sleep 5", "while :; do :; done", "(read v)"]) {
     writeFileSync(join(root, "int.brush"), `echo @1\n${line}\necho =late\n`);

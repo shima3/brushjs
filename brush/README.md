@@ -32,5 +32,5 @@ The packages are made from `brush/` in the repository of [BrushJS](https://githu
    ```
 
    ```bash
-   npm publish shima3-shljs-brush-0.1.4.tgz
+   npm publish shima3-shljs-brush-0.1.5.tgz
    ```
