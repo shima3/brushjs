@@ -230,9 +230,18 @@ fn ctrl_c() -> bool {
 // for Ctrl-C itself, wakes run_text and ends, by unwinding, as its future has
 // no result to give; no message is written, and brush drops what it holds. A
 // thread of a text that is over ends too, and leaves the next text alone. What
-// runs in the background goes on.
+// runs in the background goes on. What brush starts next to the caller (&,
+// <(...), >(...)) gets a thread too: a built-in command that waits for its input
+// (read, mapfile) holds its thread, and in the same thread, what writes to it
+// never ran (read v < <(echo a)).
 #[derive(Clone, Default)]
 struct Spawner(DefaultTaskSpawner);
+
+thread_local! {
+  // Whether brush has written an error of the syntax in this thread, which is
+  // that of one shell or subshell: see Checked.
+  static SYNTAX_ERROR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 // The errors as brush writes them, but none of a thread that Spawner ended,
 // which brush may see just before run_text drops the text.
@@ -244,6 +253,9 @@ impl ErrorFormatter for Errors {
     if INTERRUPTED.load(Ordering::SeqCst) && matches!(error.kind(), brush_core::ErrorKind::TaskError(_)) {
       return String::new();
     }
+    if matches!(error.kind(), brush_core::ErrorKind::ParseError(..)) {
+      SYNTAX_ERROR.set(true);
+    }
     self.0.format_error(error, shell)
   }
 }
@@ -254,7 +266,9 @@ impl TaskSpawner for Spawner {
     F: Future + Send + 'static,
     F::Output: Send + 'static,
   {
-    self.0.spawn(OWN_TEXT.scope((0, false), future))
+    let runtime = tokio::runtime::Handle::current();
+    let task = tokio::task::spawn_blocking(move || runtime.block_on(OWN_TEXT.scope((0, false), future)));
+    TaskHandle::from_future(async move { task.await.map_err(|e| brush_core::ErrorKind::TaskError(Box::new(e)).into()) })
   }
 
   fn spawn_blocking<F>(&self, future: F) -> impl Future<Output = TaskHandle<F::Output>> + Send + use<F>
@@ -363,6 +377,8 @@ static BUILTINS: OnceLock<HashMap<String, Registration<Extensions>>> = OnceLock:
 // has stopped. run_text and Spawner look for Ctrl-C before each poll of brush.
 // A process that ends just after that look is reaped in the same poll, and
 // brush went on to the next command, which ran (M1 in #24).
+// An error of the syntax in eval or a sourced file ends a shell of brush that is
+// not interactive; here, as in bash, only that command ends, with 2.
 // DECLARES is for export and the like, whose arguments brush expands as
 // assignments.
 struct Checked<const DECLARES: bool>(Vec<CommandArg>);
@@ -392,7 +408,13 @@ impl<const DECLARES: bool> Builtin<Extensions> for Checked<DECLARES> {
     let Some(builtin) = BUILTINS.get().and_then(|b| b.get(&name)) else {
       return Ok(ExecutionResult::success());
     };
-    builtin.execute(context, self.0).await.map_err(InnerError)
+    // An exit after an error of the syntax is an exit.
+    SYNTAX_ERROR.set(false);
+    let mut result = builtin.execute(context, self.0).await.map_err(InnerError)?;
+    if matches!(name.as_str(), "eval" | "source" | ".") && result.is_exit() && SYNTAX_ERROR.take() {
+      result.next_control_flow = brush_core::ExecutionControlFlow::Normal;
+    }
+    Ok(result)
   }
 }
 
@@ -577,14 +599,29 @@ fn watch_read(shell: &mut Shell) {
   }
 }
 
+// The stack of a thread that runs a shell. brush takes some 13 KB for each call of
+// a function in a function, and more for eval: with the 2 MiB that a thread has
+// by default, 170 calls ended the process. The system gives the memory only as it is used.
+const STACK: usize = 64 << 20;
+
+// The most threads of Spawner at once: with the 512 of tokio, that many commands
+// in the background would keep $(...) from starting.
+const THREADS: usize = 1 << 15;
+
 // The thread of the shell, started by the first call.
 fn jobs() -> &'static Mutex<tokio::sync::mpsc::UnboundedSender<Msg>> {
   JOBS.get_or_init(|| {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Msg>();
     std::thread::Builder::new()
       .name("shljs-brush".into())
+      .stack_size(STACK)
       .spawn(move || {
-        let rt = tokio::runtime::Builder::new_current_thread()
+        // This thread runs the shell; the worker hears of the ends of
+        // processes also while a built-in command holds this one.
+        let rt = tokio::runtime::Builder::new_multi_thread()
+          .worker_threads(1)
+          .thread_stack_size(STACK)
+          .max_blocking_threads(THREADS)
           .enable_all()
           .build()
           .expect("shljs-brush: a tokio runtime");

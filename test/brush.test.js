@@ -326,6 +326,49 @@ exit 5
   assert.equal(r.status, 5);
 });
 
+test("a built-in command reads from <(...), and what is in the background runs meanwhile", { skip, timeout: 60000 }, () => {
+  writeFileSync(join(root, "substitution.brush"), `mapfile -t a < <(printf "a\\nb\\n"); echo "1 \${#a[@]}"
+while read v; do echo "2 $v"; done < <(node -e 'console.log("a\\nb")')
+source <(echo 'echo 3')
+(echo bg >bg.txt) & read v < <(sleep 1; cat bg.txt); echo "4 $v"
+`);
+  const r = spawnSync(process.execPath, [bin, join(root, "substitution.brush")], {
+    cwd: root, encoding: "utf8", timeout: 20000,
+    env: { ...process.env, XDG_CONFIG_HOME: join(root, "config"), XDG_STATE_HOME: join(root, "state") },
+  });
+  assert.equal(r.stdout, "1 2\n2 a\n2 b\n3\n4 bg\n", r.stderr);
+  assert.equal(r.status, 0);
+});
+
+test("functions and eval in one another, 500 deep, do not end the process", { skip, timeout: 60000 }, () => {
+  writeFileSync(join(root, "deep.brush"), `f() { [ $1 = 0 ] || f $(($1 - 1)); }; f 500; echo "f $?"
+g() { [ $1 = 0 ] || eval "g $(($1 - 1))"; }; g 500; echo "g $?"
+x=$(f 500; echo "in $?"); echo "$x"
+`);
+  const r = spawnSync(process.execPath, [bin, join(root, "deep.brush")], {
+    cwd: root, encoding: "utf8", timeout: 40000,
+    env: { ...process.env, XDG_CONFIG_HOME: join(root, "config"), XDG_STATE_HOME: join(root, "state") },
+  });
+  assert.equal(r.stdout, "f 0\ng 0\nin 0\n", r.stderr);
+  assert.equal(r.status, 0);
+});
+
+test("an error of the syntax in eval or a sourced file does not end the script, but exit does", { skip }, () => {
+  writeFileSync(join(root, "bad.sh"), "(\n");
+  writeFileSync(join(root, "syntax.brush"), `eval "("; echo "1 $?"
+. ./bad.sh; echo "2 $?"
+eval 'eval "if"; echo "3 $?"'
+eval 'eval "("; exit 5'
+echo not-here
+`);
+  const r = spawnSync(process.execPath, [bin, join(root, "syntax.brush")], {
+    cwd: root, encoding: "utf8", timeout: 20000,
+    env: { ...process.env, XDG_CONFIG_HOME: join(root, "config"), XDG_STATE_HOME: join(root, "state") },
+  });
+  assert.equal(r.stdout, "1 2\n2 2\n3 2\n", r.stderr);
+  assert.equal(r.status, 5);
+});
+
 test("Ctrl-C ends a script file by SIGINT", { skip, timeout: 60000 }, () => {
   for (const line of ["read v", "sleep 5", "while :; do :; done", "(read v)"]) {
     writeFileSync(join(root, "int.brush"), `echo @1\n${line}\necho =late\n`);
