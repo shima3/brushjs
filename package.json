@@ -37,7 +37,7 @@
     "acorn": "^8.19.0"
   },
   "optionalDependencies": {
-    "@shima3/shljs-brush": "^0.1.4"
+    "@shima3/shljs-brush": "^0.1.5"
   },
   "devDependencies": {
     "vscode-oniguruma": "2.0.1",
