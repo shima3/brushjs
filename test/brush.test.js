@@ -1,7 +1,8 @@
 // The interactive mode with the real brush addon, its lines piped in.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +17,15 @@ try {
   skip = "no brush addon";
 }
 if (process.platform === "win32") skip = "the paths are of Unix";
+
+// Up to 0.1.3 of the addon, a command that was starting could miss Ctrl-C, and
+// the rest of $(...) ran. The addon that npm run build-brush makes is used
+// first, and is newer.
+let skipStarting = skip;
+if (!skip && !existsSync(new URL("../brush/target/release", import.meta.url))) {
+  const { version } = createRequire(import.meta.url)("@shima3/shljs-brush/package.json");
+  if (["0.1.1", "0.1.2", "0.1.3"].includes(version)) skipStarting = "the addon is older than 0.1.4";
+}
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "brushjs-test-")));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -275,6 +285,37 @@ test("Ctrl-C at read ends the line, also in a loop, with the status 130", { skip
   ];
   const out = terminal(steps, "brush$ ");
   assert.deepEqual(out.match(/[=@](?:late)?\d+(?:,\w+)*/g), ["=0", "@1", "=130", "@2", "=130,2", "@3", "=130,3", "@4", "=130,4", "@5", "=0,5,ok", "=1,6"], out);
+});
+
+test("Ctrl-C ends a command that is starting, and the rest of $(...) and of a pipeline", { skip: skipStarting, timeout: 60000 }, () => {
+  const steps = [
+    ["echo =''0\n", "=0"], ["", "$ "],
+    // The signal of kill is there before sleep starts.
+    ["kill -INT 0; sleep 9; echo =''late1\n", "$ "], ["echo =''$?,1\n", "=130,1"],
+    ["(kill -INT 0; sleep 9; echo =''late2); echo =''late2\n", "$ "], ["echo =''$?,2\n", "=130,2"],
+    ["x=$(echo @''3 >&2; sleep 9; echo =''late3 >&2); echo =''late3\n", "@3"], ["\x03", "$ "], ["echo =''$?,3\n", "=130,3"],
+    ["{ echo @''4 >&2; sleep 9; echo =''late4 >&2; } | cat; echo =''late4\n", "@4"], ["\x03", "$ "], ["echo =''$?,4\n", "=130,4"],
+    // What runs in the background is not ended, and there is no error of it.
+    ["{ sleep 1; echo =''5 >&2; } | cat & echo @''5; sleep 9; echo =''late5\n", "@5"], ["\x03", "=5"], ["echo =''$?,5\n", "=130,5"],
+    ["exit\n", "exit"],
+  ];
+  const out = terminal(steps, "brush$ ");
+  assert.deepEqual(out.match(/[=@](?:late)?\d+(?:,\w+)*/g), ["=0", "=130,1", "=130,2", "@3", "=130,3", "@4", "=130,4", "@5", "=5", "=130,5"], out);
+  assert.doesNotMatch(out, /panick|error/, out);
+});
+
+test("a command in $(...) or a pipeline that ends itself by SIGINT is no Ctrl-C", { skip: skipStarting }, () => {
+  writeFileSync(join(root, "self.brush"), `int() { sh -c 'kill -INT $$'; }
+sh -c 'kill -INT $$' | cat; echo "1 \${PIPESTATUS[*]}"
+x=$(int; echo "2 $?"); echo "$x"
+int | cat; echo "3 \${PIPESTATUS[*]}"
+{ int; echo "4 $?"; } | cat
+`);
+  const r = spawnSync(process.execPath, [bin, join(root, "self.brush")], {
+    cwd: root, encoding: "utf8", timeout: 20000,
+    env: { ...process.env, XDG_CONFIG_HOME: join(root, "config"), XDG_STATE_HOME: join(root, "state") },
+  });
+  assert.equal(r.stdout, "1 130 0\n2 130\n3 130 0\n4 130\n", r.stderr);
 });
 
 test("Ctrl-C ends a script file by SIGINT", { skip, timeout: 60000 }, () => {

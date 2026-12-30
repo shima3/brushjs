@@ -85,7 +85,10 @@ async function main() {
       if (process.platform === "win32") process.exit(130);
       process.kill(process.pid, "SIGINT");
     };
-    const interrupted = () => setTimeout(end, 500);
+    const interrupted = () => {
+      brush.interrupt?.();
+      setTimeout(end, 500);
+    };
     process.on("SIGINT", interrupted);
     const r = await brush.start(prepped, process.cwd(), Object.entries(process.env), [], [false, false, false]);
     const status = await r.done;

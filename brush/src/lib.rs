@@ -11,15 +11,17 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::task::Poll;
 
 use brush_builtins::{BuiltinSet, ShellBuilderExt};
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, Invocation, ParseArgs, Registration, UsageError};
-use brush_core::extensions::DefaultShellExtensions;
+use brush_core::extensions::{DefaultErrorFormatter, DefaultProcessLauncher, DefaultTaskSpawner, ErrorFormatter, ProcessLauncher, ShellExtensions, ShellExtensionsImpl, TaskSpawner};
+use brush_core::processes::{ChildProcess, LaunchRequest};
+use brush_core::tasks::TaskHandle;
 use brush_core::variables::{ShellValue, ShellVariable};
-use brush_core::{CommandArg, ExecutionContext, ExecutionResult, Shell, SourceInfo};
+use brush_core::{CommandArg, ExecutionContext, ExecutionResult, SourceInfo};
 use napi::bindgen_prelude::*;
 use napi::JsDeferred;
 use napi_derive::napi;
@@ -98,6 +100,22 @@ enum Msg {
 // Set by SIGINT (Ctrl-C) or `interrupt` while a text runs.
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
+// The number of the text that runs, or ran last: 1, 2, ...
+static TEXT: AtomicU64 = AtomicU64::new(0);
+
+// The number of the text that SIGINT came to, until `interrupt` hears of it.
+static SIGINT_TEXT: AtomicU64 = AtomicU64::new(0);
+
+tokio::task_local! {
+  // The number of the text that a future of brush belongs to, 0 for what
+  // brush runs in the background (&), and whether it is that of run_text, not
+  // of a thread of Spawner.
+  static OWN_TEXT: (u64, bool);
+}
+
+// The process that the future of run_text started last.
+static LAST_CHILD: AtomicI32 = AtomicI32::new(0);
+
 // The Stop of the text that runs, which `interrupt` wakes.
 static RUNNING: Mutex<Option<Arc<Stop>>> = Mutex::new(None);
 
@@ -108,8 +126,129 @@ static JOBS: OnceLock<Mutex<tokio::sync::mpsc::UnboundedSender<Msg>>> = OnceLock
 // as of the syntax, and the status of both has 256 added.
 static EXITED: AtomicBool = AtomicBool::new(false);
 
+// The shell of brush, with Errors, Launcher and Spawner.
+type Extensions = ShellExtensionsImpl<Errors, Launcher, Spawner>;
+type Shell = brush_core::Shell<Extensions>;
+
+// Starts the commands as brush does, but makes brush wait once before it
+// looks whether the command has ended. A command that Ctrl-C ends while it
+// starts has ended by then, and brush would go on to the next command at
+// once, before run_text or Spawner looks for Ctrl-C (M1 in #20). No budget of tokio is
+// left after this, so the first look at the command only wakes the run again.
+#[derive(Clone, Default)]
+struct Launcher(DefaultProcessLauncher);
+
+impl ProcessLauncher for Launcher {
+  fn spawn(&self, request: LaunchRequest) -> std::io::Result<ChildProcess> {
+    let child = self.0.spawn(request);
+    if OWN_TEXT.try_with(|(_, main)| *main).unwrap_or(false) {
+      let pid = child.as_ref().ok().and_then(ChildProcess::pid);
+      LAST_CHILD.store(pid.unwrap_or(0), Ordering::SeqCst);
+    }
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    // The budget is 128; the loop ends too where there is no limit.
+    for _ in 0..1024 {
+      if std::pin::pin!(tokio::task::coop::consume_budget()).poll(&mut cx).is_pending() {
+        break;
+      }
+    }
+    child
+  }
+
+  fn exec(&self, request: LaunchRequest) -> std::io::Error {
+    self.0.exec(request)
+  }
+}
+
+// Whether Ctrl-C was pressed while the text runs. The flag may not be set
+// yet when a child has ended by SIGINT: the handler runs on any thread of the
+// process, which may run later than this one (shima3/shljs#264). So it is
+// waited for, before brush reaps the child and goes on, or the text ends and
+// the handler would stop the next one. A command of the text
+// that ended by a SIGINT of its own (kill -INT $$) counts as Ctrl-C too, but,
+// as in bash, not one in $(...) or before a |.
+fn ctrl_c() -> bool {
+  if INTERRUPTED.load(Ordering::SeqCst) {
+    return true;
+  }
+  let Some((pid, first)) = sigint::child_ended_by_it() else {
+    return false;
+  };
+  let of_text = pid == LAST_CHILD.load(Ordering::SeqCst);
+  if first || of_text {
+    for _ in 0..50 {
+      std::thread::sleep(std::time::Duration::from_millis(1));
+      if INTERRUPTED.load(Ordering::SeqCst) {
+        return true;
+      }
+    }
+  }
+  if of_text {
+    INTERRUPTED.store(true, Ordering::SeqCst);
+  }
+  INTERRUPTED.load(Ordering::SeqCst)
+}
+
+// brush runs $(...) and the stages of a pipeline in threads of
+// their own, which reap their commands: run_text does not see how those
+// ended, and does not stop the threads when it drops the text. So each looks
+// for Ctrl-C itself, wakes run_text and ends, by unwinding, as its future has
+// no result to give; no message is written, and brush drops what it holds. A
+// thread of a text that is over ends too, and leaves the next text alone. What
+// runs in the background goes on.
+#[derive(Clone, Default)]
+struct Spawner(DefaultTaskSpawner);
+
+// The errors as brush writes them, but none of a thread that Spawner ended,
+// which brush may see just before run_text drops the text.
+#[derive(Clone, Default)]
+struct Errors(DefaultErrorFormatter);
+
+impl ErrorFormatter for Errors {
+  fn format_error(&self, error: &brush_core::Error, shell: &brush_core::Shell<impl ShellExtensions>) -> String {
+    if INTERRUPTED.load(Ordering::SeqCst) && matches!(error.kind(), brush_core::ErrorKind::TaskError(_)) {
+      return String::new();
+    }
+    self.0.format_error(error, shell)
+  }
+}
+
+impl TaskSpawner for Spawner {
+  fn spawn<F>(&self, future: F) -> TaskHandle<F::Output>
+  where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+  {
+    self.0.spawn(OWN_TEXT.scope((0, false), future))
+  }
+
+  fn spawn_blocking<F>(&self, future: F) -> impl Future<Output = TaskHandle<F::Output>> + Send + use<F>
+  where
+    F: Future + Send + 'static,
+    F::Output: Send + Sync + 'static,
+  {
+    let own = OWN_TEXT.try_with(|(n, _)| *n).unwrap_or(0);
+    self.0.spawn_blocking(OWN_TEXT.scope((own, false), async move {
+      let mut future = std::pin::pin!(future);
+      std::future::poll_fn(|cx| {
+        if own != 0 && own != TEXT.load(Ordering::SeqCst) {
+          std::panic::resume_unwind(Box::new("Ctrl-C"));
+        }
+        if own != 0 && ctrl_c() {
+          if let Some(stop) = RUNNING.lock().unwrap().as_ref() {
+            stop.notify.notify_one();
+          }
+          std::panic::resume_unwind(Box::new("Ctrl-C"));
+        }
+        future.as_mut().poll(cx)
+      })
+      .await
+    }))
+  }
+}
+
 // The exit of brush, which Exit runs.
-static BRUSH_EXIT: OnceLock<Registration<DefaultShellExtensions>> = OnceLock::new();
+static BRUSH_EXIT: OnceLock<Registration<Extensions>> = OnceLock::new();
 
 // The built-in exit: that of brush, but for setting EXITED.
 struct Exit(Vec<CommandArg>);
@@ -126,10 +265,10 @@ impl ParseArgs for Exit {
   }
 }
 
-impl Builtin<DefaultShellExtensions> for Exit {
+impl Builtin<Extensions> for Exit {
   type Error = brush_core::Error;
 
-  async fn execute(self, context: ExecutionContext<'_>) -> std::result::Result<ExecutionResult, Self::Error> {
+  async fn execute(self, context: ExecutionContext<'_, Extensions>) -> std::result::Result<ExecutionResult, Self::Error> {
     let subshell = context.shell.is_subshell();
     let Some(exit) = BRUSH_EXIT.get() else {
       return Ok(ExecutionResult::success());
@@ -156,7 +295,7 @@ fn watch_exit(shell: &mut Shell) {
 
 // The read of brush, which Read runs.
 #[cfg(unix)]
-static BRUSH_READ: OnceLock<Registration<DefaultShellExtensions>> = OnceLock::new();
+static BRUSH_READ: OnceLock<Registration<Extensions>> = OnceLock::new();
 
 // The built-in read: that of brush, but for Ctrl-C at a terminal. brush makes
 // the terminal give Ctrl-C as a character then, not as SIGINT, and its read
@@ -212,10 +351,10 @@ impl brush_core::BuiltinError for ReadError {
 }
 
 #[cfg(unix)]
-impl Builtin<DefaultShellExtensions> for Read {
+impl Builtin<Extensions> for Read {
   type Error = ReadError;
 
-  async fn execute(self, mut context: ExecutionContext<'_>) -> std::result::Result<ExecutionResult, Self::Error> {
+  async fn execute(self, mut context: ExecutionContext<'_, Extensions>) -> std::result::Result<ExecutionResult, Self::Error> {
     let Some(read) = BRUSH_READ.get() else {
       return Ok(ExecutionResult::success());
     };
@@ -364,7 +503,7 @@ fn jobs() -> &'static Mutex<tokio::sync::mpsc::UnboundedSender<Msg>> {
           // before that of a run (sigint::catch), it runs after it.
           #[cfg(windows)]
           let _ = tokio::signal::windows::ctrl_c();
-          let built = Shell::builder()
+          let built = brush_core::Shell::builder_with_extensions::<Extensions>()
             .default_builtins(BuiltinSet::BashMode)
             .kill_external_commands_on_drop(true)
             .build()
@@ -684,8 +823,18 @@ async fn run_job(
   // The named pipes (Windows): ShlJS connects to them when start returns.
   // files, which own them, live till the end of run_text.
   // Ctrl-C and stop() during the wait end it (Stop::stop).
-  *RUNNING.lock().unwrap() = Some(stop.clone());
+  // The number comes first: a thread of the text before, and `interrupt`,
+  // then see that this is another text.
+  let number = TEXT.fetch_add(1, Ordering::SeqCst) + 1;
   INTERRUPTED.store(false, Ordering::SeqCst);
+  // A child of the text before may not be reaped yet: it is told of here.
+  LAST_CHILD.store(0, Ordering::SeqCst);
+  sigint::child_ended_by_it();
+  // Only the text just before can have a SIGINT that is still to be heard of.
+  if SIGINT_TEXT.load(Ordering::SeqCst) + 1 != number {
+    SIGINT_TEXT.store(0, Ordering::SeqCst);
+  }
+  *RUNNING.lock().unwrap() = Some(stop.clone());
   for w in &connect {
     if let Err(e) = pipes::wait(w) {
       *RUNNING.lock().unwrap() = None;
@@ -743,7 +892,6 @@ async fn run_text(
       }
     }
   }
-  INTERRUPTED.store(false, Ordering::SeqCst);
   // exec without a command leaves all the files of the text in the shell,
   // also the pipes of >$ and 2>$, whose readers would then see no end: the
   // files of the shell are put back after the text (shima3/shljs#270).
@@ -760,16 +908,14 @@ async fn run_text(
   // command that SIGINT ended; brush leaves the functions and scopes it
   // entered when its future is dropped. brush itself would go on to the
   // next command at once, when the child ends; this is looked at first
-  // whenever the run wakes. The flag may not be set yet then: the handler of
-  // SIGINT runs on any thread of the process, which may run later than this
-  // one (shima3/shljs#264). So, as bash does, a child that SIGINT ended
-  // counts as Ctrl-C too: it is looked at before brush reaps it.
+  // whenever the run wakes.
   let mut notified = Box::pin(stop.notify.notified());
   let interrupted = std::future::poll_fn(|cx| {
-    if INTERRUPTED.load(Ordering::SeqCst) || stop.stopped.load(Ordering::SeqCst) || notified.as_mut().poll(cx).is_ready() {
-      Poll::Ready(())
-    } else if sigint::child_ended_by_it() {
-      INTERRUPTED.store(true, Ordering::SeqCst);
+    // Only a call to look again: a thread of the text before may send it.
+    while notified.as_mut().poll(cx).is_ready() {
+      notified.set(stop.notify.notified());
+    }
+    if stop.stopped.load(Ordering::SeqCst) || ctrl_c() {
       Poll::Ready(())
     } else {
       Poll::Pending
@@ -779,7 +925,7 @@ async fn run_text(
   let result = tokio::select! {
     biased;
     _ = interrupted => None,
-    r = shell.run_string(text, &source, &params) => Some(r),
+    r = OWN_TEXT.scope((TEXT.load(Ordering::SeqCst), true), shell.run_string(text, &source, &params)) => Some(r),
   };
   *RUNNING.lock().unwrap() = None;
   // brush waits for SIGINT while a child runs (tokio's ctrl_c), whose
@@ -815,9 +961,24 @@ mod sigint {
 
   pub struct Saved(libc::sigaction);
   static mut PREV: Option<libc::sigaction> = None;
+  // The process that catches SIGINT.
+  static mut PID: libc::pid_t = 0;
 
   extern "C" fn handler(sig: libc::c_int, info: *mut libc::siginfo_t, data: *mut libc::c_void) {
+    // A child has this handler too until it runs its program. It ends, as the
+    // program would: the handler of Node.js would write to the pipe that it
+    // shares with this process, which would hear of one SIGINT twice.
+    // SAFETY: these functions may be called in a handler; PID is written only
+    // while this one is not installed.
+    unsafe {
+      if libc::getpid() != *std::ptr::addr_of!(PID) {
+        libc::signal(libc::SIGINT, libc::SIG_DFL);
+        libc::raise(libc::SIGINT);
+        return;
+      }
+    }
     super::INTERRUPTED.store(true, Ordering::SeqCst);
+    super::SIGINT_TEXT.store(super::TEXT.load(Ordering::SeqCst), Ordering::SeqCst);
     // SAFETY: PREV is written only while this handler is not installed.
     let prev = unsafe { *std::ptr::addr_of!(PREV) };
     if let Some(prev) = prev {
@@ -855,6 +1016,7 @@ mod sigint {
         return None;
       }
       *std::ptr::addr_of_mut!(PREV) = Some(old);
+      *std::ptr::addr_of_mut!(PID) = libc::getpid();
       let mut new: libc::sigaction = std::mem::zeroed();
       new.sa_sigaction = handler as *const () as usize;
       new.sa_flags = libc::SA_SIGINFO | libc::SA_RESTART;
@@ -872,16 +1034,21 @@ mod sigint {
     }
   }
 
-  // Whether a child of the process has ended by SIGINT and is not reaped
-  // yet: it is looked at without reaping it (WNOWAIT), so brush still gets
-  // its status.
-  pub fn child_ended_by_it() -> bool {
+  // The child that child_ended_by_it told of last.
+  static TOLD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+  // The child of the process that has ended by SIGINT and is not reaped yet,
+  // and whether it is told of for the first time. It is looked at without
+  // reaping it (WNOWAIT), so brush still gets its status.
+  pub fn child_ended_by_it() -> Option<(libc::pid_t, bool)> {
     unsafe {
       let mut info: libc::siginfo_t = std::mem::zeroed();
       if libc::waitid(libc::P_ALL, 0, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) != 0 {
-        return false;
+        return None;
       }
-      info.si_pid() != 0 && (info.si_code == libc::CLD_KILLED || info.si_code == libc::CLD_DUMPED) && info.si_status() == libc::SIGINT
+      let pid = info.si_pid();
+      let by_it = (info.si_code == libc::CLD_KILLED || info.si_code == libc::CLD_DUMPED) && info.si_status() == libc::SIGINT;
+      (pid != 0 && by_it).then(|| (pid, TOLD.swap(pid, Ordering::SeqCst) != pid))
     }
   }
 }
@@ -913,6 +1080,7 @@ mod sigint {
   unsafe extern "system" fn handler(event: u32) -> i32 {
     if event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT {
       super::INTERRUPTED.store(true, Ordering::SeqCst);
+      super::SIGINT_TEXT.store(super::TEXT.load(Ordering::SeqCst), Ordering::SeqCst);
     }
     0
   }
@@ -937,8 +1105,8 @@ mod sigint {
   }
 
   // The handler runs before the child ends (above).
-  pub fn child_ended_by_it() -> bool {
-    false
+  pub fn child_ended_by_it() -> Option<(i32, bool)> {
+    None
   }
 }
 
@@ -949,8 +1117,8 @@ mod sigint {
     None
   }
   pub fn restore(_: Option<Saved>) {}
-  pub fn child_ended_by_it() -> bool {
-    false
+  pub fn child_ended_by_it() -> Option<(i32, bool)> {
+    None
   }
 }
 
@@ -1132,6 +1300,12 @@ pub fn incomplete(text: String) -> bool {
 #[napi]
 pub fn interrupt() {
   if let Some(stop) = RUNNING.lock().unwrap().as_ref() {
+    // Node.js tells of SIGINT later than the handler of the addon, which has
+    // stopped the text before by then: the next one is not meant.
+    let hit = SIGINT_TEXT.swap(0, Ordering::SeqCst);
+    if hit != 0 && hit != TEXT.load(Ordering::SeqCst) {
+      return;
+    }
     INTERRUPTED.store(true, Ordering::SeqCst);
     stop.stop();
   }
