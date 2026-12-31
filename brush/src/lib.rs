@@ -148,14 +148,11 @@ struct Launcher(DefaultProcessLauncher);
 
 impl ProcessLauncher for Launcher {
   fn spawn(&self, request: LaunchRequest) -> std::io::Result<ChildProcess> {
+    end_substitution();
     if text_is_over() {
       return Ok(ChildProcess::from_future(never()));
     }
     let child = self.0.spawn(request);
-    let substitution = substitution_text();
-    if substitution != 0 {
-      return child.map(|c| ChildProcess::from_future(ended_in_substitution(c, substitution)));
-    }
     if own_text() != 0 {
       STARTED.store(true, Ordering::SeqCst);
     }
@@ -170,7 +167,10 @@ impl ProcessLauncher for Launcher {
         break;
       }
     }
-    child
+    match substitution_text() {
+      0 => child,
+      text => child.map(|c| ChildProcess::from_future(ended_in_substitution(c, text))),
+    }
   }
 
   fn exec(&self, request: LaunchRequest) -> std::io::Error {
@@ -199,20 +199,26 @@ async fn ended_in_substitution(mut child: ChildProcess, text: u64) -> std::io::R
     ProcessWaitResult::Completed(result) => result,
     ProcessWaitResult::Stopped => return Ok(ExecutionResult::stopped()),
   };
-  let interrupted = || text == TEXT.load(Ordering::SeqCst) && INTERRUPTED.load(Ordering::SeqCst);
   // 128 and the number of SIGINT: the handler may run later than this.
   if u8::from(result.exit_code) == 130 {
     for _ in 0..50 {
-      if interrupted() || text != TEXT.load(Ordering::SeqCst) {
+      if INTERRUPTED.load(Ordering::SeqCst) || text != TEXT.load(Ordering::SeqCst) {
         break;
       }
       std::thread::sleep(std::time::Duration::from_millis(1));
     }
   }
-  if interrupted() {
+  end_substitution();
+  Ok(result)
+}
+
+// Ends the thread of a <(...) or >(...), by unwinding (see Spawner), when Ctrl-C
+// has stopped the text that it belongs to. One of a text that is over goes on.
+fn end_substitution() {
+  let text = substitution_text();
+  if text != 0 && text == TEXT.load(Ordering::SeqCst) && INTERRUPTED.load(Ordering::SeqCst) {
     std::panic::resume_unwind(Box::new("Ctrl-C"));
   }
-  Ok(result)
 }
 
 // Whether what runs belongs to a text that is over, or that Ctrl-C has
@@ -314,6 +320,10 @@ impl TaskSpawner for Spawner {
     if own != 0 {
       STARTED.store(true, Ordering::SeqCst);
     }
+    // One in another <(...) belongs to the same text: without a look of its own,
+    // a command in it that started just after Ctrl-C went on, and the read that
+    // waited for it held the thread of the outer one (S5 in #36).
+    let own = if own != 0 { own } else { substitution_text() };
     let substitution = own != 0 && std::any::type_name::<F>().contains("setup_process_substitution");
     let future = OWN_TEXT.scope((0, false), async move {
       if !substitution {
@@ -342,11 +352,16 @@ impl TaskSpawner for Spawner {
     F::Output: Send + Sync + 'static,
   {
     let own = own_text();
-    let future = SUBSTITUTION.scope(substitution_text(), future);
+    let substitution = substitution_text();
+    let future = SUBSTITUTION.scope(substitution, future);
     self.0.spawn_blocking(OWN_TEXT.scope((own, false), async move {
       let mut future = std::pin::pin!(future);
       std::future::poll_fn(|cx| {
         if own != 0 && own != TEXT.load(Ordering::SeqCst) {
+          std::panic::resume_unwind(Box::new("Ctrl-C"));
+        }
+        // In a <(...) of a text that is over, it goes on, as the <(...) does.
+        if substitution != 0 && substitution == TEXT.load(Ordering::SeqCst) && ctrl_c() {
           std::panic::resume_unwind(Box::new("Ctrl-C"));
         }
         if own != 0 && ctrl_c() {
@@ -469,6 +484,7 @@ impl<const DECLARES: bool> Builtin<Extensions> for Checked<DECLARES> {
   type Error = InnerError;
 
   async fn execute(self, context: ExecutionContext<'_, Extensions>) -> std::result::Result<ExecutionResult, Self::Error> {
+    end_substitution();
     if text_is_over() {
       return never().await;
     }
@@ -480,6 +496,7 @@ impl<const DECLARES: bool> Builtin<Extensions> for Checked<DECLARES> {
     SYNTAX_ERROR.set(false);
     let result = builtin.execute(context, self.0).await.map_err(InnerError);
     // One that waited (read, mapfile, wait) may have ended by Ctrl-C.
+    end_substitution();
     if text_is_over() {
       return never().await;
     }

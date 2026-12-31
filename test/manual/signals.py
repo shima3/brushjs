@@ -20,6 +20,7 @@ LINES = {
     "assign": "late=; echo @''{n}; sleep 5; late==''late{n}",
     "redirect": "echo @''{n}; sleep 5; > {file}",
     "read": "late=; echo @''{n}; read v < <(sleep 5); late==''late{n}",
+    "nested": "echo @''{n}; read v < <(read w < <(sleep 5); echo $w); echo x > {file}",
 }
 FORMS = [*LINES, "stop"]
 
@@ -176,7 +177,7 @@ def main():
     p.add_argument("--brushjs", metavar="DIR", default=REPO, help="the clone of BrushJS (default: this one)")
     p.add_argument("--shljs", metavar="DIR", help="run ShlJS of this clone, in brush mode, with the addon built in the clone of BrushJS")
     p.add_argument("--seconds", type=float, default=50, help="how long (default: 50)")
-    p.add_argument("--jobs", type=int, default=7, help="how many at the same time (default: 7)")
+    p.add_argument("--jobs", type=int, default=8, help="how many at the same time (default: 8)")
     a = p.parse_args()
     forms = a.forms or FORMS
     if set(forms) - set(FORMS):
