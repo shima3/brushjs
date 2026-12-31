@@ -139,7 +139,7 @@ npm run coverage
 
 `npm run coverage` runs the tests of `npm test`, and shows for each file of `bin/`, `src/` and `lib/` the percentage of lines, branches and functions that they run, and the lines that no test ran. It uses the coverage of Node.js itself, and counts the `brushjs` processes that the tests start too. It does not measure the addon (Rust). The test without the addon runs a copy of BrushJS in another folder, so the lines that only it runs count as not run. There is no lower limit, and CI does not run it: it shows where tests could be added.
 
-The numbers differ from machine to machine: many tests are skipped on Windows and without the addon, and the lines that only they run count as not run.
+The numbers differ from machine to machine: many tests are skipped on Windows and without the addon, and the lines that only they run count as not run. The lines for another OS count as not run too.
 
 ## How it works
 
