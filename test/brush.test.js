@@ -297,6 +297,19 @@ test("Ctrl-C ends a command that is starting, and the rest of $(...) and of a pi
   assert.doesNotMatch(out, /panick|error/, out);
 });
 
+test("Ctrl-C ends a <(...) in another one, also when its command is only starting", { skip, timeout: 60000 }, () => {
+  const steps = [["echo =''0\n", "=0"], ["", "$ "]];
+  const wanted = ["=0"];
+  // The signal of kill is there before sleep starts.
+  ["kill -INT 0; sleep 9", "kill -INT 0; sleep 9 | cat", "x=$(kill -INT 0; sleep 9)"].forEach((inner, i) => {
+    steps.push([`read v < <(read w < <(${inner}); echo =''late >&2); echo =''late${i}\n`, "$ "], [`echo =''$?,${i}\n`, `=130,${i}`]);
+    wanted.push(`=130,${i}`);
+  });
+  const out = terminal([...steps, ["exit\n", "exit"]], "brush$ ");
+  assert.deepEqual(out.match(/=(?:late)?\d*(?:,\d+)?(?=\r)/g), wanted, out);
+  assert.doesNotMatch(out, /does not stop|panick|error/, out);
+});
+
 test("a command in $(...) or a pipeline that ends itself by SIGINT is no Ctrl-C", { skip }, () => {
   writeFileSync(join(root, "self.brush"), `int() { sh -c 'kill -INT $$'; }
 sh -c 'kill -INT $$' | cat; echo "1 \${PIPESTATUS[*]}"

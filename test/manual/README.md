@@ -21,7 +21,7 @@ npm run build-brush
 python3 test/manual/signals.py
 ```
 
-It runs seven BrushJS at the same time, each with one form of line, for 50 seconds, and counts what came of it. The exit status is 0 when all are `ok`. The programs have a home folder of their own, not the one of the user.
+It runs eight BrushJS at the same time, each with one form of line, for 50 seconds, and counts what came of it. The exit status is 0 when all are `ok`. The programs have a home folder of their own, not the one of the user.
 
 | Form | The line | After Ctrl-C |
 |---|---|---|
@@ -31,6 +31,7 @@ It runs seven BrushJS at the same time, each with one form of line, for 50 secon
 | `assign` | `sleep 5; late=...` | the variable is not set |
 | `redirect` | `sleep 5; > file` | there is no file |
 | `read` | `read v < <(sleep 5); late=...` | the variable is not set |
+| `nested` | `read v < <(read w < <(sleep 5); echo ...); echo ... > file` | there is no file |
 | `stop` | `sleep 1; echo ...` | Ctrl-Z stops it, `fg` goes on |
 
 | Result | What happened |
@@ -52,7 +53,7 @@ python3 test/manual/signals.py --shljs ../shljs
 
 `--brushjs DIR` takes another clone, to compare two versions. Do so at the same load, as the load changes the counts.
 
-Known on 2026-12-30: `rest ran` still comes now and then, on macOS once in some thousand times (the limits in #25). A Ctrl-Z in the first moments of a command can be lost, so `stop` waits before it presses the key. With version 0.1.4 of the addon, `read` gives `Ctrl-C lost`.
+Known on 2026-12-30: `rest ran` still comes now and then, on macOS once in some thousand times (the limits in #25). A Ctrl-Z in the first moments of a command can be lost, so `stop` waits before it presses the key. With version 0.1.4 of the addon, `read` gives `Ctrl-C lost`. With 0.1.5, the rest of such a line can run, on macOS about once in some thousand times ([#35](https://github.com/shima3/brushjs/issues/35)), and `nested` often gives `Ctrl-C lost` ([#36](https://github.com/shima3/brushjs/pull/36)).
 
 ## windows.ps1: Ctrl-C in a console of Windows
 
@@ -95,7 +96,7 @@ git worktree add --detach ../brushjs-wide
 cd ../brushjs-wide && npm ci && git apply test/manual/wide-gap.patch && npm run build-brush && python3 test/manual/signals.py
 ```
 
-With it, `rest ran` is expected: on M1 about 1 in 20 for `assign` and `redirect`, and 1 in some hundred for `plain` and `subst`. On S9u (Linux) it was about 1 in 10 for `subst` and `pipe`, and 0 for the others. A change that mends the limits in #25 should bring these to 0. When the patch does not apply any more, put its three lines in by hand.
+With it, `rest ran` is expected: on M1 about 1 in 20 for `assign` and `redirect`, and 1 in some hundred for `plain` and `subst`. On S9u (Linux) it was about 1 in 10 for `subst` and `pipe`, and 0 for the others. A change that mends the limits in #25 should bring these to 0. When the patch does not apply any more, put its four lines in by hand.
 
 ## fork-getpid.c: the ID of a child just after fork
 

@@ -1,16 +1,24 @@
 diff --git a/brush/src/lib.rs b/brush/src/lib.rs
-index daa5aad..1bf5b73 100644
+index cad0552..e0c01f8 100644
 --- a/brush/src/lib.rs
 +++ b/brush/src/lib.rs
-@@ -275,6 +275,7 @@ impl TaskSpawner for Spawner {
-           }
+@@ -336,6 +336,7 @@ impl TaskSpawner for Spawner {
+         if own == TEXT.load(Ordering::SeqCst) && ctrl_c() {
            std::panic::resume_unwind(Box::new("Ctrl-C"));
          }
-+        if own != 0 { std::thread::sleep(std::time::Duration::from_millis(1)); }
++        std::thread::sleep(std::time::Duration::from_millis(1));
          future.as_mut().poll(cx)
        })
        .await
-@@ -1011,6 +1012,7 @@ async fn run_text(
+@@ -370,6 +371,7 @@ impl TaskSpawner for Spawner {
+           }
+           std::panic::resume_unwind(Box::new("Ctrl-C"));
+         }
++        if own != 0 || substitution != 0 { std::thread::sleep(std::time::Duration::from_millis(1)); }
+         future.as_mut().poll(cx)
+       })
+       .await
+@@ -1153,6 +1155,7 @@ async fn run_text(
      if stop.stopped.load(Ordering::SeqCst) || ctrl_c() {
        Poll::Ready(())
      } else {
@@ -18,7 +26,7 @@ index daa5aad..1bf5b73 100644
        Poll::Pending
      }
    });
-@@ -1070,6 +1072,7 @@ mod sigint {
+@@ -1215,6 +1218,7 @@ mod sigint {
          return;
        }
      }

@@ -18,7 +18,7 @@ use std::task::Poll;
 use brush_builtins::{BuiltinSet, ShellBuilderExt};
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, DeclarationRole, Invocation, ParseArgs, Registration, UsageError};
 use brush_core::extensions::{DefaultErrorFormatter, DefaultProcessLauncher, DefaultTaskSpawner, ErrorFormatter, ProcessLauncher, ShellExtensions, ShellExtensionsImpl, TaskSpawner};
-use brush_core::processes::{ChildProcess, LaunchRequest};
+use brush_core::processes::{ChildProcess, LaunchRequest, ProcessWaitResult};
 use brush_core::tasks::TaskHandle;
 use brush_core::variables::{ShellValue, ShellVariable};
 use brush_core::{CommandArg, ExecutionContext, ExecutionResult, SourceInfo};
@@ -111,6 +111,10 @@ tokio::task_local! {
   // brush runs in the background (&), and whether it is that of run_text, not
   // of a thread of Spawner.
   static OWN_TEXT: (u64, bool);
+
+  // The number of the text whose <(...) or >(...) a future of brush belongs
+  // to, 0 for none.
+  static SUBSTITUTION: u64;
 }
 
 // The process that the future of run_text started last.
@@ -144,6 +148,7 @@ struct Launcher(DefaultProcessLauncher);
 
 impl ProcessLauncher for Launcher {
   fn spawn(&self, request: LaunchRequest) -> std::io::Result<ChildProcess> {
+    end_substitution();
     if text_is_over() {
       return Ok(ChildProcess::from_future(never()));
     }
@@ -162,7 +167,10 @@ impl ProcessLauncher for Launcher {
         break;
       }
     }
-    child
+    match substitution_text() {
+      0 => child,
+      text => child.map(|c| ChildProcess::from_future(ended_in_substitution(c, text))),
+    }
   }
 
   fn exec(&self, request: LaunchRequest) -> std::io::Error {
@@ -173,6 +181,44 @@ impl ProcessLauncher for Launcher {
 // The number of the text that the future that runs belongs to (OWN_TEXT).
 fn own_text() -> u64 {
   OWN_TEXT.try_with(|(n, _)| *n).unwrap_or(0)
+}
+
+// The number of the text whose <(...) or >(...) runs (SUBSTITUTION).
+fn substitution_text() -> u64 {
+  SUBSTITUTION.try_with(|n| *n).unwrap_or(0)
+}
+
+// Waits for a command of the <(...) or >(...) of a text. When Ctrl-C ended it,
+// its thread ends here, by unwinding (see Spawner), before brush closes the
+// pipe: a read that waits for the pipe would return, and brush would open the
+// files of the next command, while the handler of SIGINT has not run yet (#35).
+// brush does not get the process ID, so a command that Ctrl-Z stopped is not in
+// the jobs of the <(...), which nobody can ask for them.
+async fn ended_in_substitution(mut child: ChildProcess, text: u64) -> std::io::Result<ExecutionResult> {
+  let result = match child.wait().await.map_err(std::io::Error::other)? {
+    ProcessWaitResult::Completed(result) => result,
+    ProcessWaitResult::Stopped => return Ok(ExecutionResult::stopped()),
+  };
+  // 128 and the number of SIGINT: the handler may run later than this.
+  if u8::from(result.exit_code) == 130 {
+    for _ in 0..50 {
+      if INTERRUPTED.load(Ordering::SeqCst) || text != TEXT.load(Ordering::SeqCst) {
+        break;
+      }
+      std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+  }
+  end_substitution();
+  Ok(result)
+}
+
+// Ends the thread of a <(...) or >(...), by unwinding (see Spawner), when Ctrl-C
+// has stopped the text that it belongs to. One of a text that is over goes on.
+fn end_substitution() {
+  let text = substitution_text();
+  if text != 0 && text == TEXT.load(Ordering::SeqCst) && INTERRUPTED.load(Ordering::SeqCst) {
+    std::panic::resume_unwind(Box::new("Ctrl-C"));
+  }
 }
 
 // Whether what runs belongs to a text that is over, or that Ctrl-C has
@@ -274,6 +320,10 @@ impl TaskSpawner for Spawner {
     if own != 0 {
       STARTED.store(true, Ordering::SeqCst);
     }
+    // One in another <(...) belongs to the same text: without a look of its own,
+    // a command in it that started just after Ctrl-C went on, and the read that
+    // waited for it held the thread of the outer one (S5 in #36).
+    let own = if own != 0 { own } else { substitution_text() };
     let substitution = own != 0 && std::any::type_name::<F>().contains("setup_process_substitution");
     let future = OWN_TEXT.scope((0, false), async move {
       if !substitution {
@@ -290,6 +340,7 @@ impl TaskSpawner for Spawner {
       })
       .await
     });
+    let future = SUBSTITUTION.scope(if substitution { own } else { 0 }, future);
     let runtime = beside();
     let task = runtime.spawn_blocking(move || runtime.block_on(future));
     TaskHandle::from_future(async move { task.await.map_err(|e| brush_core::ErrorKind::TaskError(Box::new(e)).into()) })
@@ -301,10 +352,16 @@ impl TaskSpawner for Spawner {
     F::Output: Send + Sync + 'static,
   {
     let own = own_text();
+    let substitution = substitution_text();
+    let future = SUBSTITUTION.scope(substitution, future);
     self.0.spawn_blocking(OWN_TEXT.scope((own, false), async move {
       let mut future = std::pin::pin!(future);
       std::future::poll_fn(|cx| {
         if own != 0 && own != TEXT.load(Ordering::SeqCst) {
+          std::panic::resume_unwind(Box::new("Ctrl-C"));
+        }
+        // In a <(...) of a text that is over, it goes on, as the <(...) does.
+        if substitution != 0 && substitution == TEXT.load(Ordering::SeqCst) && ctrl_c() {
           std::panic::resume_unwind(Box::new("Ctrl-C"));
         }
         if own != 0 && ctrl_c() {
@@ -427,6 +484,7 @@ impl<const DECLARES: bool> Builtin<Extensions> for Checked<DECLARES> {
   type Error = InnerError;
 
   async fn execute(self, context: ExecutionContext<'_, Extensions>) -> std::result::Result<ExecutionResult, Self::Error> {
+    end_substitution();
     if text_is_over() {
       return never().await;
     }
@@ -438,6 +496,7 @@ impl<const DECLARES: bool> Builtin<Extensions> for Checked<DECLARES> {
     SYNTAX_ERROR.set(false);
     let result = builtin.execute(context, self.0).await.map_err(InnerError);
     // One that waited (read, mapfile, wait) may have ended by Ctrl-C.
+    end_substitution();
     if text_is_over() {
       return never().await;
     }
