@@ -30,7 +30,8 @@
   "scripts": {
     "brushjs": "node bin/brushjs.js",
     "build-brush": "node helper/cargo.js brush",
-    "test": "node --test \"test/*.test.js\""
+    "test": "node --test \"test/*.test.js\"",
+    "coverage": "node --test --experimental-test-coverage --test-coverage-include=\"bin/**\" --test-coverage-include=\"src/**\" --test-coverage-include=\"lib/**\" \"test/*.test.js\""
   },
   "license": "MIT",
   "dependencies": {
