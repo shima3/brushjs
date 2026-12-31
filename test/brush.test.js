@@ -454,6 +454,15 @@ test("-e and file together shows usage", { skip }, () => {
   assert.match(r.stderr, /usage/);
 });
 
+test("--version and -v show the version of package.json", () => {
+  const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  for (const option of ["--version", "-v"]) {
+    const r = spawnScript(option);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, `brushjs ${version}\n`);
+  }
+});
+
 test("nonexistent file shows error", { skip }, () => {
   const r = spawnScript("/tmp/does-not-exist.brush");
   assert.equal(r.status, 2);

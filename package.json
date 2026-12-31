@@ -1,6 +1,6 @@
 {
   "name": "brushjs",
-  "version": "0.0.1",
+  "version": "0.0.34",
   "description": "Node.js REPL with a brush (bash) mode",
   "repository": {
     "type": "git",

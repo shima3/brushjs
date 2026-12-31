@@ -28,6 +28,13 @@ Notes for AI agents (Claude Code) working in this repository. Keep it short: it 
 - Write the text of a pull request or a comment to a file, and pass it with `--body-file`. In `--body "..."`, the shell runs what is between backticks, and `\n` stays as it is.
 - The author of a pull request merges it, as a rule, once the user says so and its checks have passed, and cleans up in the same step: the branch on GitHub and in the clone, worktrees, the label. Another machine merges it only when the user tells that machine to.
 
+## The version of BrushJS
+
+- The last number of the version is the number of the pull request (`0.0.34` is of #34), so that `brushjs --version` tells what is in it (the user's decision, 2027-01-01). A pull request that changes what BrushJS does (`bin/`, `src/`, `lib/`, the version of the addon that it requires) raises it; one of only documents, tests or CI does not.
+- Right after you open such a pull request, run `npm version 0.0.N --no-git-tag-version` with its number, which changes `package.json` and `package-lock.json`, and push that as a commit of its own.
+- When two pull requests conflict there, keep the larger number: the version never goes back.
+- The first two numbers change only when the user says so, and the last one goes on (`0.1.40`). The addon has a version of its own (brush/README.md).
+
 ## Building and testing
 
 - Do not switch the checkout while tests run in the background: they read the working tree. Use a worktree to test another commit.
