@@ -8,7 +8,8 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { start as nodeStartRepl } from "node:repl";
-import { brushGlobal } from "./brush.js";
+import { brushAddonVersion, brushGlobal } from "./brush.js";
+import { completeBrush } from "./complete.js";
 
 const require = createRequire(import.meta.url);
 const __dirname = join(fileURLToPath(import.meta.url), "..");
@@ -154,6 +155,7 @@ export async function startRepl({ rc = true, brush = null } = {}) {
 
   globalThis.brushjs = {
     version: version(),
+    addonVersion: hasBrush ? brushAddonVersion() : null,
     get mode() { return currentMode; },
   };
   if (hasBrush) globalThis.brush = brushGlobal(brush);
@@ -162,6 +164,7 @@ export async function startRepl({ rc = true, brush = null } = {}) {
   if (rc) runRc();
 
   // Use Node.js's built-in REPL with custom eval that delegates to line handler.
+  let completing = false; // Tab in JavaScript mode, until its names are there
   const repl = nodeStartRepl({
     prompt: hasBrush ? PROMPTS.brush : PROMPTS.js,
     useGlobal: true,
@@ -169,9 +172,38 @@ export async function startRepl({ rc = true, brush = null } = {}) {
     output: process.stdout,
     eval: (cmd, context, filename, callback) => {
       // We don't use eval - we handle everything in the 'line' event.
-      // Just return without doing anything.
+      // Only Tab in JavaScript mode needs it, for the value before a dot. It
+      // waits for the answer with the input paused: without one, nothing kept
+      // Node.js running, and BrushJS ended.
+      if (!completing) return;
+      let result;
+      try {
+        const { Script } = require("node:vm");
+        result = new Script(cmd, { filename }).runInThisContext();
+      } catch (e) {
+        return callback(e);
+      }
+      callback(null, result);
     },
   });
+
+  // In brush mode, Tab completes names of commands and files, not JavaScript.
+  const completeJs = repl.completer;
+  repl.completer = (line, callback) => {
+    if (currentMode === "brush") {
+      // .exit and the like are for the REPL in every mode.
+      const [, start] = /^\s*\.(\w+)$/.exec(line) ?? [];
+      const commands = start ? Object.keys(repl.commands).filter((n) => n.startsWith(start)) : [];
+      if (commands.length) callback(null, [commands, start]);
+      else callback(null, completeBrush(currentBrush, line, running !== null));
+      return;
+    }
+    completing = true;
+    completeJs.call(repl, line, (...result) => {
+      completing = false;
+      callback(...result);
+    });
+  };
 
   const displayPrompt = () => {
     if (!exiting) repl.displayPrompt();

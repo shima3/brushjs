@@ -11,6 +11,7 @@ const require = createRequire(import.meta.url);
 const __dirname = join(fileURLToPath(import.meta.url), "..");
 
 let loaded = null;
+let loadedVersion = null;
 
 export function loadBrush() {
   if (loaded !== null) return loaded;
@@ -39,11 +40,16 @@ export function loadBrush() {
   }
 
   try {
-    if (existsSync(next)) return (loaded = dlopen(next));
-    if (existsSync(built)) return (loaded = dlopen(built));
+    for (const file of [next, built]) {
+      if (!existsSync(file)) continue;
+      loaded = dlopen(file);
+      loadedVersion = `${versionIn("../brush/package.json")} (local build)`;
+      return loaded;
+    }
     if (osName) {
       try {
         loaded = require(osName);
+        loadedVersion = versionIn(`${osName}/package.json`);
         return loaded;
       } catch {}
     }
@@ -53,6 +59,19 @@ export function loadBrush() {
   e.code = "MODULE_NOT_FOUND";
   throw e;
 }
+
+function versionIn(file) {
+  try {
+    return require(file).version;
+  } catch {
+    return "?";
+  }
+}
+
+// The version of the addon that loadBrush loaded, or null. The addon does not
+// tell its own: for one built in the clone, it is that of the source, which
+// may have changed since the build.
+export const brushAddonVersion = () => loadedVersion;
 
 // What to tell the user when there is no addon. npm installs only the one of
 // its OS, so the BrushJS of Windows, which WSL finds in PATH too, has none

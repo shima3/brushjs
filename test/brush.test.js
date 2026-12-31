@@ -250,12 +250,15 @@ if not done[0]:
 sys.stdout.buffer.write(out + (b"" if not done[0] else b"signal %d" % os.WTERMSIG(done[1])))
 `;
 
-function terminal(steps, first, ...args) {
+const terminal = (steps, first, ...args) => terminalAs("dumb", steps, first, ...args);
+
+// In a terminal of the kind TERM: in dumb, Node.js has no line editor, so no Tab.
+function terminalAs(TERM, steps, first, ...args) {
   const r = spawnSync("python3", ["-c", TERMINAL, JSON.stringify(steps), first, process.execPath, bin, ...args], {
     cwd: root,
     encoding: "utf8",
     timeout: 50000,
-    env: { ...process.env, PWD: root, TERM: "dumb", XDG_CONFIG_HOME: join(root, "config"), XDG_STATE_HOME: join(root, "state") },
+    env: { ...process.env, PWD: root, TERM, XDG_CONFIG_HOME: join(root, "config"), XDG_STATE_HOME: join(root, "state") },
   });
   assert.equal(r.status, 0, r.stderr);
   return r.stdout;
@@ -482,4 +485,27 @@ test("without the addon, it says where it looked, and names the one of another O
   assert.doesNotMatch(alone.stderr, /another OS/);
   mkdirSync(join(app, "node_modules", "@shima3", "shljs-brush-other-os"), { recursive: true });
   assert.match(run().stderr, /another OS \(other-os\)/);
+});
+
+test("Tab completes files and commands in brush mode, and does not end BrushJS at a dot", { skip, timeout: 60000 }, () => {
+  mkdirSync(join(root, "tab dir"));
+  writeFileSync(join(root, "tab dir", "file.txt"), "=in file\n");
+  const steps = [
+    ["cat tab\t", "tab\\ dir/"], ["file.t\t", "file.txt"], ["\n", "=in file"],
+    ["mapfi\t", "mapfile"], [" -t v < /dev/null; echo =''$?\n", "=0"],
+    ["cat none.x\t", "none.x"], ["\x15echo =''alive\n", "=alive"],
+    ["$\n", "> "], ["tabObject = { before: 1 }\n", " }\r\n"],
+    ["tabObject.bef\t", "tabObject.before"], [" + 41\n", "42"],
+    // What is before the dot is not there: no names.
+    ["tabNone.x\t", "tabNone.x"], ["\x15'=ali' + 've2'\n", "=alive2"],
+    ["$\n", "$ "], [".exi\t", ".exit"], ["\n", "exit"],
+  ];
+  const out = terminalAs("xterm", steps, "brush$ ");
+  // The REPL shows the results of JavaScript in color.
+  for (const shown of [/=in file\r/, /=0\r/, /=alive\r/, /42(\x1b\[39m)?\r\n/, /=alive2/]) assert.match(out, shown);
+});
+
+test("the greeting shows the version of the addon", { skip, timeout: 60000 }, () => {
+  const out = terminal([["exit\n", "exit"]], "brush$ ");
+  assert.match(out, /Welcome to BrushJS \S+ \(Node\.js v[\d.]+, brush addon \d+\.\d+\.\d+( \(local build\))?\)\./);
 });
