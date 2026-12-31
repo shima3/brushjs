@@ -75,17 +75,19 @@ The REPL has two modes, switched with `$`:
 
 In both modes:
 - Line history (↑/↓) is saved and restored between sessions
+- Tab completes: in brush mode, names of commands (those of the shell, its functions, and those in `PATH`) and of files; in JavaScript mode, names of JavaScript, as in Node.js. It does not complete names of variables (`$HO`) in brush mode
 - An rc file is run on startup (see below)
 
 ### The rc file
 
-When the REPL starts, it runs `~/.config/brushjs/rc.brushjs` (or `$XDG_CONFIG_HOME/brushjs/rc.brushjs`) as JavaScript. Without that file, it runs the standard one, [`lib/rc.brushjs`](lib/rc.brushjs), which shows the version and the mode. Copy the standard one there to change the greeting.
+When the REPL starts, it runs `~/.config/brushjs/rc.brushjs` (or `$XDG_CONFIG_HOME/brushjs/rc.brushjs`) as JavaScript. Without that file, it runs the standard one, [`lib/rc.brushjs`](lib/rc.brushjs), which shows the versions of BrushJS, Node.js and the brush addon, and the mode. Copy the standard one there to change the greeting.
 
 Besides the Node.js globals and `require`, an rc file can use:
 
 | Name | Description |
 |------|-------------|
 | `brushjs.version` | The version of BrushJS |
+| `brushjs.addonVersion` | The version of the brush addon, or `null` without it. One built in the clone has ` (local build)` after it |
 | `brushjs.mode` | The current mode: `"brush"` or `"js"` (`"sh"` after `$` without the addon) |
 
 ### The brush object
