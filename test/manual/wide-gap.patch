@@ -1,8 +1,16 @@
 diff --git a/brush/src/lib.rs b/brush/src/lib.rs
-index daa5aad..1bf5b73 100644
+index 174fb68..1d9afd5 100644
 --- a/brush/src/lib.rs
 +++ b/brush/src/lib.rs
-@@ -275,6 +275,7 @@ impl TaskSpawner for Spawner {
+@@ -326,6 +326,7 @@ impl TaskSpawner for Spawner {
+         if own == TEXT.load(Ordering::SeqCst) && ctrl_c() {
+           std::panic::resume_unwind(Box::new("Ctrl-C"));
+         }
++        std::thread::sleep(std::time::Duration::from_millis(1));
+         future.as_mut().poll(cx)
+       })
+       .await
+@@ -355,6 +356,7 @@ impl TaskSpawner for Spawner {
            }
            std::panic::resume_unwind(Box::new("Ctrl-C"));
          }
@@ -10,7 +18,7 @@ index daa5aad..1bf5b73 100644
          future.as_mut().poll(cx)
        })
        .await
-@@ -1011,6 +1012,7 @@ async fn run_text(
+@@ -1136,6 +1138,7 @@ async fn run_text(
      if stop.stopped.load(Ordering::SeqCst) || ctrl_c() {
        Poll::Ready(())
      } else {
@@ -18,7 +26,7 @@ index daa5aad..1bf5b73 100644
        Poll::Pending
      }
    });
-@@ -1070,6 +1072,7 @@ mod sigint {
+@@ -1198,6 +1201,7 @@ mod sigint {
          return;
        }
      }
