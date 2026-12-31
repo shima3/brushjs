@@ -40,11 +40,15 @@ elif [ -d "$installed" ]; then
 fi
 
 # npm fails halfway when it may not write there, as after a sudo npm install.
-dir=$root
-while [ ! -e "$dir" ] && [ "$dir" != "$(dirname "$dir")" ]; do dir=$(dirname "$dir"); done
-if [ ! -w "$dir" ] || { [ -d "$installed" ] && [ ! -L "$installed" ] && [ ! -w "$installed" ]; }; then
-  fail "You may not write to $installed. Run it with sudo: sudo sh bin/setup.sh"
-fi
+# The commands go to bin/ (on Windows, to the folder above it, which this
+# checks as there is no bin/).
+refuse() { fail "You may not write to $1. Run it with sudo: sudo sh bin/setup.sh"; }
+prefix=$(npm prefix -g) || exit 1
+for dir in "$root" "$prefix/bin"; do
+  while [ ! -e "$dir" ] && [ "$dir" != "$(dirname "$dir")" ]; do dir=$(dirname "$dir"); done
+  [ -w "$dir" ] || refuse "$dir"
+done
+if [ -d "$installed" ] && [ ! -L "$installed" ] && [ ! -w "$installed" ]; then refuse "$installed"; fi
 
 # 3. Pack and install.
 tmp=$(mktemp -d) || exit 1
@@ -85,7 +89,7 @@ done
 
 first=$(command -v brushjs)
 if [ -z "$first" ]; then
-  say "The command brushjs is not in PATH: npm puts commands in $(npm prefix -g) (bin/ in it, except on Windows)."
+  say "The command brushjs is not in PATH: npm puts commands in $prefix (bin/ in it, except on Windows)."
 elif [ "$(brushjs --version 2> /dev/null)" != "$got" ]; then
   say "But $first comes first in PATH, and is another one."
 fi

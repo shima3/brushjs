@@ -1,0 +1,2 @@
+# sh does not run a script with CRLF, which git on Windows may write.
+*.sh text eol=lf
