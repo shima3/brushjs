@@ -1,6 +1,6 @@
 {
   "name": "brushjs",
-  "version": "0.0.34",
+  "version": "0.0.40",
   "description": "Node.js REPL with a brush (bash) mode",
   "repository": {
     "type": "git",
@@ -38,7 +38,7 @@
     "acorn": "^8.19.0"
   },
   "optionalDependencies": {
-    "@shima3/shljs-brush": "^0.1.5"
+    "@shima3/shljs-brush": "^0.1.6"
   },
   "devDependencies": {
     "vscode-oniguruma": "2.0.1",
