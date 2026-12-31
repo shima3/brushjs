@@ -310,18 +310,30 @@ test("Ctrl-C ends a <(...) in another one, also when its command is only startin
   assert.doesNotMatch(out, /does not stop|panick|error/, out);
 });
 
-test("a command in $(...) or a pipeline that ends itself by SIGINT is no Ctrl-C", { skip }, () => {
+test("Ctrl-C at a wait for what a line before has started ends the line", { skip, timeout: 60000 }, () => {
+  const steps = [
+    ["echo =''0\n", "=0"], ["", "$ "], ["sleep 5 &\n", "$ "],
+    ["echo @''1; wait; echo =''late1\n", "@1"], ["\x03", "$ "], ["echo =''$?,1\n", "=130,1"], ["exit\n", "exit"],
+  ];
+  const out = terminal(steps, "brush$ ");
+  assert.deepEqual(out.match(/[=@](?:late)?\d+(?:,\w+)*/g), ["=0", "@1", "=130,1"], out);
+});
+
+test("a command in $(...), a pipeline or the background that ends itself by SIGINT is no Ctrl-C", { skip }, () => {
   writeFileSync(join(root, "self.brush"), `int() { sh -c 'kill -INT $$'; }
 sh -c 'kill -INT $$' | cat; echo "1 \${PIPESTATUS[*]}"
 x=$(int; echo "2 $?"); echo "$x"
 int | cat; echo "3 \${PIPESTATUS[*]}"
 { int; echo "4 $?"; } | cat
+int & wait; echo "5 $?"
+int & wait %1; echo "6 $?"
+{ int; echo "7 $?"; } & wait
 `);
   const r = spawnSync(process.execPath, [bin, join(root, "self.brush")], {
     cwd: root, encoding: "utf8", timeout: 20000,
     env: { ...process.env, XDG_CONFIG_HOME: join(root, "config"), XDG_STATE_HOME: join(root, "state") },
   });
-  assert.equal(r.stdout, "1 130 0\n2 130\n3 130 0\n4 130\n", r.stderr);
+  assert.equal(r.stdout, "1 130 0\n2 130\n3 130 0\n4 130\n5 0\n6 130\n7 130\n", r.stderr);
 });
 
 test("the built-in commands, which the addon runs in its own, are as those of brush", { skip }, () => {

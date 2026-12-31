@@ -18,7 +18,7 @@ use std::task::Poll;
 use brush_builtins::{BuiltinSet, ShellBuilderExt};
 use brush_core::builtins::{Builtin, ContentOptions, ContentType, DeclarationRole, Invocation, ParseArgs, Registration, UsageError};
 use brush_core::extensions::{DefaultErrorFormatter, DefaultProcessLauncher, DefaultTaskSpawner, ErrorFormatter, ProcessLauncher, ShellExtensions, ShellExtensionsImpl, TaskSpawner};
-use brush_core::processes::{ChildProcess, LaunchRequest, ProcessWaitResult};
+use brush_core::processes::{ChildProcess, LaunchRequest, ProcessGroup, ProcessWaitResult};
 use brush_core::tasks::TaskHandle;
 use brush_core::variables::{ShellValue, ShellVariable};
 use brush_core::{CommandArg, ExecutionContext, ExecutionResult, SourceInfo};
@@ -152,6 +152,8 @@ impl ProcessLauncher for Launcher {
     if text_is_over() {
       return Ok(ChildProcess::from_future(never()));
     }
+    // One in a process group of its own (set -m) does not get Ctrl-C.
+    let background = own_text() == 0 && request.process_group == ProcessGroup::Inherit;
     let child = self.0.spawn(request);
     if own_text() != 0 {
       STARTED.store(true, Ordering::SeqCst);
@@ -168,8 +170,9 @@ impl ProcessLauncher for Launcher {
       }
     }
     match substitution_text() {
+      0 if background => child.map(|c| ChildProcess::from_future(ended_beside(c, 0))),
       0 => child,
-      text => child.map(|c| ChildProcess::from_future(ended_in_substitution(c, text))),
+      text => child.map(|c| ChildProcess::from_future(ended_beside(c, text))),
     }
   }
 
@@ -188,19 +191,27 @@ fn substitution_text() -> u64 {
   SUBSTITUTION.try_with(|n| *n).unwrap_or(0)
 }
 
-// Waits for a command of the <(...) or >(...) of a text. When Ctrl-C ended it,
-// its thread ends here, by unwinding (see Spawner), before brush closes the
-// pipe: a read that waits for the pipe would return, and brush would open the
-// files of the next command, while the handler of SIGINT has not run yet (#35).
+// Waits for a command that runs next to the text: of the <(...) or >(...) of the
+// text of that number, or in the background (&, 0). When Ctrl-C ended it, the
+// handler of SIGINT may not have run yet, and nothing but the thread that reaps
+// the command sees how it ended. So that thread waits for the handler here, before
+// what waits for it goes on: a read would return when brush closes the pipe
+// (#35), and a wait when the job ends (#37), and brush would open the files of
+// the next command. The thread of a <(...) then ends, by unwinding (see
+// Spawner); what is in the background goes on. A command that ended by a SIGINT
+// of its own is only waited for a little longer.
 // brush does not get the process ID, so a command that Ctrl-Z stopped is not in
-// the jobs of the <(...), which nobody can ask for them.
-async fn ended_in_substitution(mut child: ChildProcess, text: u64) -> std::io::Result<ExecutionResult> {
+// the jobs of the <(...) or of what is in the background, which nobody can ask
+// for them.
+async fn ended_beside(mut child: ChildProcess, substitution: u64) -> std::io::Result<ExecutionResult> {
   let result = match child.wait().await.map_err(std::io::Error::other)? {
     ProcessWaitResult::Completed(result) => result,
     ProcessWaitResult::Stopped => return Ok(ExecutionResult::stopped()),
   };
   // 128 and the number of SIGINT: the handler may run later than this.
   if u8::from(result.exit_code) == 130 {
+    // What is in the background may belong to a text before the one that runs.
+    let text = if substitution != 0 { substitution } else { TEXT.load(Ordering::SeqCst) };
     for _ in 0..50 {
       if INTERRUPTED.load(Ordering::SeqCst) || text != TEXT.load(Ordering::SeqCst) {
         break;
@@ -492,6 +503,11 @@ impl<const DECLARES: bool> Builtin<Extensions> for Checked<DECLARES> {
     let Some(builtin) = BUILTINS.get().and_then(|b| b.get(&name)) else {
       return Ok(ExecutionResult::success());
     };
+    // It may wait for what a text before has started, which counts as if this one
+    // had: Ctrl-C ends it, and nothing after it runs.
+    if name == "wait" && own_text() != 0 {
+      STARTED.store(true, Ordering::SeqCst);
+    }
     // An exit after an error of the syntax is an exit.
     SYNTAX_ERROR.set(false);
     let result = builtin.execute(context, self.0).await.map_err(InnerError);

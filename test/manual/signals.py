@@ -21,6 +21,7 @@ LINES = {
     "redirect": "echo @''{n}; sleep 5; > {file}",
     "read": "late=; echo @''{n}; read v < <(sleep 5); late==''late{n}",
     "nested": "echo @''{n}; read v < <(read w < <(sleep 5); echo $w); echo x > {file}",
+    "wait": "echo @''{n}; sleep 5 & wait; echo x > {file}",
 }
 FORMS = [*LINES, "stop"]
 
