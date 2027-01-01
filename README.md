@@ -130,6 +130,14 @@ node bin/brushjs.js
 
 The addon (`brush/`) is written in Rust using [brush](https://github.com/reubeno/brush), a bash-compatible shell. Building requires [cargo](https://rustup.rs/).
 
+To install the command `brushjs` from the clone, or to install it again after a `git pull`:
+
+```bash
+sh bin/setup.sh
+```
+
+The command is a copy with the addon from npm, not a link to the clone. The script also removes a built addon in `brush/target/release/` that is older than the source in `brush/`, as BrushJS in the clone would go on using it. When you may not write to npm's global folder, the script says to run it with `sudo`. On Windows, run it in Git Bash.
+
 ### Tests
 
 ```bash
