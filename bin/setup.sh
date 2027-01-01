@@ -28,6 +28,17 @@ command -v npm > /dev/null 2>&1 || fail "$need There is no npm command."
 node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 15) ? 0 : 1)' \
   || fail "$need This one is $(node -v)."
 
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# sudo may keep HOME (macOS does), and npm would leave files of root in the
+# cache of the user, which a later npm without sudo may not write.
+if [ "$(id -u)" = 0 ] && [ -n "$SUDO_USER" ]; then
+  export npm_config_cache="$tmp/cache"
+fi
+
 # 2. Where npm puts it, and what is there now.
 root=$(npm root -g) || exit 1
 installed=$root/brushjs
@@ -51,10 +62,6 @@ done
 if [ -d "$installed" ] && [ ! -L "$installed" ] && [ ! -w "$installed" ]; then refuse "$installed"; fi
 
 # 3. Pack and install.
-tmp=$(mktemp -d) || exit 1
-trap 'rm -rf "$tmp"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 say "Installing brushjs $new in $root"
 npm pack --silent --pack-destination "$tmp" > /dev/null || fail "npm pack failed."
 npm install -g --no-audit --no-fund "$tmp/brushjs-$new.tgz" || fail "npm install failed."
