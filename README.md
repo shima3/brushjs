@@ -4,6 +4,20 @@ A Node.js REPL with a brush (bash-compatible) mode. Run bash commands from a per
 
 It started as a stripped-down version of [ShlJS](https://github.com/shima3/shljs): remove the shell-command-line syntax (the `$ ` prefix, `function$`, `>$` data streams) and keep brush mode + JavaScript mode.
 
+## Try it in a browser
+
+You can try BrushJS without installing anything on your machine: [unkernel](https://github.com/pithings/unkernel) runs Linux in a browser. Open [Debian on unkernel.dev](https://unkernel.dev/?distro=debian) (not Alpine, as the brush addon needs glibc), and type this in its Terminal:
+
+```bash
+sudo apt update && sudo apt install -y git
+npm install -g --prefix ~/.local github:shima3/brushjs
+brushjs
+```
+
+The first `npm` also installs Node.js. All of it takes a few minutes. BrushJS then works on the files of that Linux, not on those of your machine.
+
+`npx unkernel --distro debian` does the same in a terminal, with Node.js. What you install there is gone when it ends, unless you add `--data FILE`.
+
 ## Installation
 
 BrushJS is not on npm yet. Install it from GitHub, with Node.js 22.15 or later and git:
